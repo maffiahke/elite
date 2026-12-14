@@ -3,6 +3,7 @@ import {
   BarChart2,
   ChevronDown,
   ChevronRight,
+  Download,
   DollarSign,
   Gift,
   HelpCircle,
@@ -97,6 +98,18 @@ export const Header: React.FC<HeaderProps> = ({
 
   return (
     <>
+      <div className="relative z-40 flex w-full justify-center bg-gray-50 px-3 py-1.5 dark:bg-[#0a0f1c]">
+        <a
+          href="https://apk.e-droid.net/apk/app4270651-n4hetr.apk?v=1"
+          download
+          className="inline-flex items-center gap-2 rounded-full border border-emerald-200 bg-white px-3 py-1 text-[11px] font-semibold text-gray-700 shadow-sm transition hover:border-emerald-400 hover:text-emerald-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 dark:border-emerald-900 dark:bg-[#101a28] dark:text-gray-200 dark:hover:border-emerald-600 dark:hover:text-emerald-300"
+          aria-label="Download the Zelion Android app"
+        >
+          <Download className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+          <span>Get the Zelion app</span>
+          <span className="text-emerald-600 dark:text-emerald-400">Download</span>
+        </a>
+      </div>
       <header className="h-14 md:h-16 w-full flex items-center justify-between gap-1.5 sm:gap-3 md:gap-6 px-2.5 sm:px-4 md:px-6 bg-white dark:bg-[#0d1322] border-b border-gray-200 dark:border-slate-800 shrink-0 z-30">
         {/* Zone 1: Brand Wordmark & Account Mode Switch */}
         <div className="flex items-center gap-1.5 sm:gap-3 md:gap-4 min-w-0 flex-1 lg:flex-initial">
