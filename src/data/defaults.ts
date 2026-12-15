@@ -749,6 +749,7 @@ export const INITIAL_CHAT_MESSAGES: ChatMessage[] = [
 
 export const INITIAL_LEADERBOARD: Record<string, LeaderboardTrader[]> = {
   today: [
+    { id: 't0', name: 'Queen', avatar_seed: 'QU', country_code: 'ke', trades: 68, profit_kes: 312400, success_rate: 98.9, verified: true, copiers: 4985, likes: 512 },
     { id: 't1', name: 'Marcus Reid', avatar_seed: 'MR', country_code: 'us', trades: 42, profit_kes: 148500, success_rate: 87, verified: true, copiers: 1240, likes: 38 },
     { id: 't2', name: 'James Whitfield', avatar_seed: 'JW', country_code: 'gb', trades: 35, profit_kes: 112400, success_rate: 82, verified: true, copiers: 2870, likes: 29 },
     { id: 't3', name: 'Lukas Brandt', avatar_seed: 'LB', country_code: 'de', trades: 29, profit_kes: 94200, success_rate: 84, verified: true, copiers: 1965, likes: 24 },

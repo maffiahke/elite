@@ -17,6 +17,9 @@ const PERIODS = [
 
 const AVATAR_COLORS = ['#3b82f6', '#f59e0b', '#ec4899', '#8b5cf6', '#06b6d4', '#10b981'];
 
+/** Success rates are percentages and may be fractional (e.g. 98.9). */
+const formatRate = (rate: number) => (Number.isInteger(rate) ? String(rate) : rate.toFixed(1));
+
 const successColor = (rate: number) => (rate >= 85 ? '#10b981' : rate >= 75 ? '#f59e0b' : '#9ca3af');
 
 export const TopTraders: React.FC<TopTradersProps> = ({ conversionRate, currency }) => {
@@ -124,7 +127,7 @@ export const TopTraders: React.FC<TopTradersProps> = ({ conversionRate, currency
                     title="Historical success rate"
                   >
                     <Target className="w-3 h-3" />
-                    {t.success_rate}%
+                    {formatRate(t.success_rate)}%
                   </span>
                 </div>
               </div>

@@ -64,6 +64,9 @@ const CopiedBy: React.FC<{ count: number }> = ({ count }) => (
   </span>
 );
 
+/** Success rates are percentages and may be fractional (e.g. 98.9). */
+const formatRate = (rate: number) => (Number.isInteger(rate) ? String(rate) : rate.toFixed(1));
+
 const successColor = (rate: number) =>
   rate >= 90 ? '#10b981' : rate >= 80 ? '#84cc16' : rate >= 70 ? '#f59e0b' : '#9ca3af';
 
@@ -203,7 +206,8 @@ export const CopyTradingModal: React.FC<CopyTradingModalProps> = ({
             </div>
             {copyTraders.map((t) => {
               const settled = t.wins + t.losses;
-              const liveRate = settled > 0 ? Math.round((t.wins / settled) * 100) : t.successRate;
+              // Live record wins over the historical rate once there is something to show
+              const liveRate = settled > 0 ? (t.wins / settled) * 100 : t.successRate;
               return (
                 <div
                   key={t.traderId}
@@ -233,7 +237,7 @@ export const CopyTradingModal: React.FC<CopyTradingModalProps> = ({
                         style={{ color: successColor(liveRate) }}
                       >
                         <Target className="w-3 h-3" />
-                        {liveRate}%
+                        {formatRate(Math.round(liveRate * 10) / 10)}%
                       </div>
                       <div className="text-[9px] text-gray-500 uppercase tracking-wider">success</div>
                     </div>
@@ -304,7 +308,7 @@ export const CopyTradingModal: React.FC<CopyTradingModalProps> = ({
                   <div className="flex items-center gap-2 text-[10px] font-mono">
                     <span className="flex items-center gap-1" style={{ color: successColor(t.successRate) }}>
                       <Target className="w-3 h-3" />
-                      {t.successRate}% success rate
+                      {formatRate(t.successRate)}% success rate
                     </span>
                     <span className="flex items-center gap-1 text-gray-500">
                       <CopiedBy count={t.copiers} />
