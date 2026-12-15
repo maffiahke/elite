@@ -28,6 +28,8 @@ interface TraderOffer {
   countryCode: string;
   successRate: number;
   verified: boolean;
+  /** How many users copy this trader. */
+  copiers: number;
 }
 
 /** Every leaderboard trader, best success rate first, de-duplicated by name. */
@@ -45,6 +47,7 @@ const TRADER_POOL: TraderOffer[] = Array.from(
           countryCode: t.country_code,
           successRate: t.success_rate,
           verified: Boolean(t.verified),
+          copiers: t.copiers,
         },
       ] as const)
   ).values()
@@ -52,6 +55,14 @@ const TRADER_POOL: TraderOffer[] = Array.from(
 
 /** Minimum stake for a copied trade, in USD. */
 const COPY_MIN_USD = 30;
+
+/** "Copied by 1,240 users" — the social proof line shown on every tradable trader. */
+const CopiedBy: React.FC<{ count: number }> = ({ count }) => (
+  <span className="inline-flex items-center gap-1 shrink-0 whitespace-nowrap">
+    <Users className="w-3 h-3" />
+    {count.toLocaleString()} copiers
+  </span>
+);
 
 const successColor = (rate: number) =>
   rate >= 90 ? '#10b981' : rate >= 80 ? '#84cc16' : rate >= 70 ? '#f59e0b' : '#9ca3af';
@@ -211,8 +222,9 @@ export const CopyTradingModal: React.FC<CopyTradingModalProps> = ({
                         <TraderFlag code={t.countryCode} />
                         {t.verified && <VerifiedBadge compact />}
                       </div>
-                      <div className="text-[10px] font-mono text-gray-500">
-                        {t.copiedCount} copied · {formatKes(t.stakeKes)}
+                      <div className="text-[10px] font-mono text-gray-500 flex items-center gap-1.5">
+                        <span>{t.copiedCount} copied · {formatKes(t.stakeKes)}</span>
+                        {t.copiers > 0 && <CopiedBy count={t.copiers} />}
                       </div>
                     </div>
                     <div className="text-right shrink-0">
@@ -289,12 +301,14 @@ export const CopyTradingModal: React.FC<CopyTradingModalProps> = ({
                     <span className="text-xs font-bold truncate">{t.name}</span>
                     {t.verified && <VerifiedBadge compact />}
                   </div>
-                  <div
-                    className="flex items-center gap-1 text-[10px] font-mono"
-                    style={{ color: successColor(t.successRate) }}
-                  >
-                    <Target className="w-3 h-3" />
-                    {t.successRate}% success rate
+                  <div className="flex items-center gap-2 text-[10px] font-mono">
+                    <span className="flex items-center gap-1" style={{ color: successColor(t.successRate) }}>
+                      <Target className="w-3 h-3" />
+                      {t.successRate}% success rate
+                    </span>
+                    <span className="flex items-center gap-1 text-gray-500">
+                      <CopiedBy count={t.copiers} />
+                    </span>
                   </div>
                 </div>
                 <div className="w-14 h-1.5 rounded-full bg-gray-200 dark:bg-[#1f2937] overflow-hidden shrink-0">

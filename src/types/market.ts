@@ -168,6 +168,8 @@ export interface CopyTrader {
   successRate: number;
   /** Whether the copied trader carries the platform-verified badge. */
   verified: boolean;
+  /** How many users copy this trader, captured when following started. */
+  copiers: number;
   /** Default stake for copied orders, stored in KES. */
   stakeKes: number;
   mode: AccountMode;
@@ -209,6 +211,8 @@ export interface LeaderboardTrader {
   success_rate: number;
   /** Identity and track record checked by the platform. */
   verified?: boolean;
+  /** How many users copy this trader's signals (500 – 5000). */
+  copiers: number;
   likes: number;
   liked?: boolean;
   following?: boolean;

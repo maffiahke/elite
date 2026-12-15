@@ -84,7 +84,14 @@ const COPY_MIN_USD = 30;
 /** Resolves a leaderboard trader id (any period) to its profile. */
 function findLeaderboardTrader(
   id: string
-): { name: string; avatarSeed: string; countryCode: string; successRate: number; verified: boolean } | null {
+): {
+  name: string;
+  avatarSeed: string;
+  countryCode: string;
+  successRate: number;
+  verified: boolean;
+  copiers: number;
+} | null {
   for (const board of Object.values(INITIAL_LEADERBOARD)) {
     const found = board.find((t) => t.id === id);
     if (found) {
@@ -94,6 +101,7 @@ function findLeaderboardTrader(
         countryCode: found.country_code,
         successRate: found.success_rate,
         verified: Boolean(found.verified),
+        copiers: found.copiers,
       };
     }
   }
@@ -590,6 +598,7 @@ export default function App() {
                 countryCode: named.countryCode,
                 successRate: named.successRate,
                 verified: named.verified,
+                copiers: named.copiers,
                 stakeKes: stake,
                 mode: isDemo ? 'demo' : 'real',
                 maxTrades: MAX_COPY_TRADES,

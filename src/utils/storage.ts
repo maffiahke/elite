@@ -167,6 +167,7 @@ export function loadCopyTraders(): CopyTrader[] {
       ...t,
       successRate: typeof t.successRate === 'number' ? t.successRate : 0,
       verified: Boolean(t.verified),
+      copiers: typeof t.copiers === 'number' ? t.copiers : 0,
     }));
   } catch {
     return [];
