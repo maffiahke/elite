@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Heart, Medal, Trophy, UserCheck, UserPlus } from 'lucide-react';
+import { Heart, Medal, Target, Trophy, UserCheck, UserPlus } from 'lucide-react';
 import { INITIAL_LEADERBOARD } from '../data/defaults';
 import { CurrencyCode, LeaderboardTrader } from '../types/market';
 
@@ -16,6 +16,8 @@ const PERIODS = [
 ] as const;
 
 const AVATAR_COLORS = ['#3b82f6', '#f59e0b', '#ec4899', '#8b5cf6', '#06b6d4', '#10b981'];
+
+const successColor = (rate: number) => (rate >= 85 ? '#10b981' : rate >= 75 ? '#f59e0b' : '#9ca3af');
 
 export const TopTraders: React.FC<TopTradersProps> = ({ conversionRate, currency }) => {
   const [period, setPeriod] = useState<(typeof PERIODS)[number]['key']>('today');
@@ -112,8 +114,18 @@ export const TopTraders: React.FC<TopTradersProps> = ({ conversionRate, currency
                     {t.country_code}
                   </span>
                 </div>
-                <div className="text-[11px] text-gray-500 font-mono">
-                  {t.trades} {t.trades === 1 ? 'trade' : 'trades'}
+                <div className="flex items-center gap-1.5 text-[11px] text-gray-500 font-mono">
+                  <span>
+                    {t.trades} {t.trades === 1 ? 'trade' : 'trades'}
+                  </span>
+                  <span
+                    className="inline-flex items-center gap-0.5 font-bold"
+                    style={{ color: successColor(t.success_rate) }}
+                    title="Historical success rate"
+                  >
+                    <Target className="w-3 h-3" />
+                    {t.success_rate}%
+                  </span>
                 </div>
               </div>
 

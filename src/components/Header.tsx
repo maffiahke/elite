@@ -3,6 +3,7 @@ import {
   BarChart2,
   ChevronDown,
   ChevronRight,
+  Copy,
   Download,
   DollarSign,
   Gift,
@@ -38,6 +39,9 @@ interface HeaderProps {
   onTopTradersClick: () => void;
   onTournamentsClick: () => void;
   onDepositClick: () => void;
+  onCopyTradingClick: () => void;
+  /** Number of mirrored traders, shown as a badge next to Copy Trading. */
+  copyTradingCount?: number;
   onNavigate: (route: AppRoute) => void;
   onLogout: () => void;
 }
@@ -75,6 +79,8 @@ export const Header: React.FC<HeaderProps> = ({
   onTopTradersClick,
   onTournamentsClick,
   onDepositClick,
+  onCopyTradingClick,
+  copyTradingCount = 0,
   onNavigate,
   onLogout,
 }) => {
@@ -416,6 +422,28 @@ export const Header: React.FC<HeaderProps> = ({
                   </button>
                 );
               })}
+
+              {/* Copy Trading */}
+              <button
+                type="button"
+                onClick={() => {
+                  setSidebarOpen(false);
+                  onCopyTradingClick();
+                }}
+                className="w-full px-3.5 py-2 flex items-center justify-between text-left text-gray-700 dark:text-slate-200 hover:bg-gray-50 dark:hover:bg-slate-800 transition-colors"
+              >
+                <div className="flex items-center gap-2.5">
+                  <Copy className="w-3.5 h-3.5 text-gray-400 dark:text-slate-400 shrink-0" />
+                  <span className="text-xs font-medium">Copy Trading</span>
+                  {copyTradingCount > 0 && (
+                    <span className="inline-flex items-center gap-0.5 text-[9px] font-mono font-extrabold px-1 py-0.5 rounded bg-emerald-500/15 text-[#10b981] shrink-0 leading-none">
+                      <span className="w-1 h-1 rounded-full bg-[#10b981] animate-pulse" />
+                      {copyTradingCount}
+                    </span>
+                  )}
+                </div>
+                <ChevronRight className="w-3.5 h-3.5 text-gray-400 dark:text-slate-500 shrink-0" />
+              </button>
 
               {/* How to trade */}
               <button

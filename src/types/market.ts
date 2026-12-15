@@ -151,6 +151,32 @@ export interface TradeRecord {
   outcome: 'win' | 'loss' | 'tie';
   mode: AccountMode;
   createdAt: string;
+  /** Where the order originated: manual ticket, AI Scanner signal or a copy-trade mirror. */
+  source?: 'manual' | 'scanner' | 'copy';
+  /** Human label shown in history when the order was automated. */
+  source_label?: string;
+}
+
+/** A trader the current user follows. Following never places trades on its own. */
+export interface CopyTrader {
+  /** Leaderboard trader id the subscription was created from. */
+  traderId: string;
+  name: string;
+  avatarSeed: string;
+  countryCode: string;
+  /** Trader's historical success rate (0–100) captured when copying started. */
+  successRate: number;
+  /** Whether the copied trader carries the platform-verified badge. */
+  verified: boolean;
+  /** Default stake for copied orders, stored in KES. */
+  stakeKes: number;
+  mode: AccountMode;
+  maxTrades: number;
+  /** How many trades the user has copied from this trader. */
+  copiedCount: number;
+  wins: number;
+  losses: number;
+  createdAt: string;
 }
 
 export interface TransactionRecord {
@@ -179,6 +205,10 @@ export interface LeaderboardTrader {
   country_code: string;
   trades: number;
   profit_kes: number;
+  /** Share of won trades, 0–100. */
+  success_rate: number;
+  /** Identity and track record checked by the platform. */
+  verified?: boolean;
   likes: number;
   liked?: boolean;
   following?: boolean;

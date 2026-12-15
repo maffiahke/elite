@@ -129,6 +129,34 @@ function calcRsi(closes: number[], period = 14): number {
   return 100 - 100 / (1 + rs);
 }
 
+/**
+ * Market-first scan: weighs both directions and returns whichever side the
+ * indicators actually favour (NEUTRAL when neither is convincing).
+ */
+export function analyzeMarketAutoScan(candles: Candle[]): ScannerAnalysis {
+  const buy = analyzeMarketForScan(candles, 'buy');
+  const sell = analyzeMarketForScan(candles, 'sell');
+
+  const hasEdge = (a: ScannerAnalysis) => a.direction !== 'NEUTRAL';
+  let best: ScannerAnalysis;
+  if (hasEdge(buy) && !hasEdge(sell)) best = buy;
+  else if (hasEdge(sell) && !hasEdge(buy)) best = sell;
+  else if (!hasEdge(buy) && !hasEdge(sell)) best = buy.confidence >= sell.confidence ? buy : sell;
+  else best = buy.confidence >= sell.confidence ? buy : sell;
+
+  if (!hasEdge(best)) {
+    return {
+      direction: 'NEUTRAL',
+      strength: 'WEAK',
+      confidence: 50,
+      summary: 'No clear edge on either side yet; both BUY and SELL setups are weak.',
+      factors: [],
+    };
+  }
+
+  return best;
+}
+
 export function analyzeMarketForScan(
   candles: Candle[],
   requestedSide: TradeDirection
@@ -160,19 +188,37 @@ export function analyzeMarketForScan(
   const avgMove =
     prev3.reduce((acc, c) => acc + (c.close - c.open), 0) / Math.max(prev3.length, 1);
 
-  const emaScore = Math.max(-1, Math.min(1, emaDiffPct * 400));
+  // Trend & momentum saturate quickly on clean runs; RSI stays far from extremes in a trend,
+  // so it is only a secondary confirmation.
+  const emaScore = Math.max(-1, Math.min(1, emaDiffPct * 900));
   const rsiScore = Math.max(-1, Math.min(1, (50 - rsi) / 25)); // oversold favors buy
   const momentumScore = Math.max(-1, Math.min(1, bodyRatio * 0.7 + (avgMove >= 0 ? 0.3 : -0.3)));
 
   const composite = emaScore * 0.45 + momentumScore * 0.35 + rsiScore * 0.2;
   const alignedScore = requestedSide === 'buy' ? composite : -composite;
 
-  const confidence = Math.round(Math.min(89, Math.max(52, 62 + alignedScore * 24)));
-  const strength: 'STRONG' | 'MEDIUM' | 'WEAK' =
-    confidence >= 74 ? 'STRONG' : confidence >= 60 ? 'MEDIUM' : 'WEAK';
+  const sideSign = requestedSide === 'buy' ? 1 : -1;
 
+  // Trend and momentum carry the setup; RSI is a veto rather than a driver, because in a
+  // healthy trend RSI sits mid-range and would otherwise cap every strong signal near 70%.
+  const trendAgreement = Math.max(0, emaScore * sideSign);
+  const momentumAgreement = Math.max(0, momentumScore * sideSign);
+  const coreStrength = (trendAgreement * 0.6 + momentumAgreement * 0.4) * 2.04;
+
+  // A move that is already exhausted is worth less. RSI 70-80 is normal strength in a healthy
+  // trend; only the extreme zone (>=80 on a buy, <=20 on a sell) actually argues against entry.
+  const stretch = Math.max(0, Math.min(1, Math.max(0, -rsiScore * sideSign - 0.45) / 0.55));
+
+  // A clean, stretched-free setup reaches the 98% ceiling.
+  const confidence = Math.round(
+    Math.min(98, Math.max(52, 52 + Math.min(1, coreStrength) * 46 - stretch * 30))
+  );
+  const strength: 'STRONG' | 'MEDIUM' | 'WEAK' =
+    confidence >= 80 ? 'STRONG' : confidence >= 64 ? 'MEDIUM' : 'WEAK';
+
+  // Direction needs a real edge, not merely a side that is marginally ahead
   const direction: 'BUY' | 'SELL' | 'NEUTRAL' =
-    confidence < 54 ? 'NEUTRAL' : requestedSide === 'buy' ? 'BUY' : 'SELL';
+    confidence < 58 || alignedScore <= 0 ? 'NEUTRAL' : requestedSide === 'buy' ? 'BUY' : 'SELL';
 
   const factors: ScannerFactor[] = [
     {

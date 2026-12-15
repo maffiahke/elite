@@ -1,5 +1,6 @@
 import {
   AccountMode,
+  CopyTrader,
   CurrencyCode,
   SupportTicket,
   TradeRecord,
@@ -17,6 +18,7 @@ const KEYS = {
   TXNS: 'mp254_txns',
   TICKETS: 'mp254_tickets',
   JOINED_TOURS: 'mp254_joined_tours',
+  COPY_TRADERS: 'mp254_copy_traders',
 };
 
 export function loadUser(): UserAccount | null {
@@ -152,5 +154,27 @@ export function loadJoinedTours(): string[] {
 export function saveJoinedTours(ids: string[]): void {
   try {
     localStorage.setItem(KEYS.JOINED_TOURS, JSON.stringify(ids));
+  } catch {}
+}
+
+export function loadCopyTraders(): CopyTrader[] {
+  try {
+    const raw = localStorage.getItem(KEYS.COPY_TRADERS);
+    const parsed = raw ? (JSON.parse(raw) as CopyTrader[]) : [];
+    if (!Array.isArray(parsed)) return [];
+    // Subscriptions saved before success rates / verification existed get sensible defaults
+    return parsed.map((t) => ({
+      ...t,
+      successRate: typeof t.successRate === 'number' ? t.successRate : 0,
+      verified: Boolean(t.verified),
+    }));
+  } catch {
+    return [];
+  }
+}
+
+export function saveCopyTraders(traders: CopyTrader[]): void {
+  try {
+    localStorage.setItem(KEYS.COPY_TRADERS, JSON.stringify(traders.slice(0, 40)));
   } catch {}
 }

@@ -1,8 +1,9 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { BarChart2, Medal, MessageSquare, Trophy } from 'lucide-react';
+import { BarChart2, Copy, Medal, MessageSquare, Trophy } from 'lucide-react';
 import { AIScannerModal } from './components/AIScannerModal';
 import { AuthModal } from './components/AuthModal';
 import { CandlestickChart } from './components/CandlestickChart';
+import { CopyTradingModal } from './components/CopyTradingModal';
 import { DashboardView } from './components/DashboardView';
 import { DepositModal } from './components/DepositModal';
 import { DollarBasketPreloader } from './components/DollarBasketPreloader';
@@ -17,12 +18,13 @@ import { Tournaments } from './components/Tournaments';
 import { TradingPanel } from './components/TradingPanel';
 import { WelcomeBonusModal } from './components/WelcomeBonusModal';
 import { ToastNotice, ToastStack } from './components/WinningToasts';
-import { DEFAULT_PAIRS, INITIAL_TOURNAMENTS } from './data/defaults';
+import { DEFAULT_PAIRS, INITIAL_LEADERBOARD, INITIAL_TOURNAMENTS } from './data/defaults';
 import {
   AccountMode,
   ActiveTrade,
   AppRoute,
   Candle,
+  CopyTrader,
   CurrencyCode,
   MobileTab,
   RightTab,
@@ -36,6 +38,7 @@ import {
 } from './types/market';
 import { generateHistoricalCandles, playTradeSound, stepLiveCandle } from './utils/marketSim';
 import {
+  loadCopyTraders,
   loadCurrency,
   loadDemoBalance,
   loadJoinedTours,
@@ -45,6 +48,7 @@ import {
   loadTrades,
   loadTransactions,
   loadUser,
+  saveCopyTraders,
   saveCurrency,
   saveDemoBalance,
   saveJoinedTours,
@@ -73,6 +77,28 @@ const VALID_ROUTES: AppRoute[] = [
   '/dashboard/bonus',
 ];
 
+const MAX_COPY_TRADES = 10;
+/** Minimum stake for a copied trade, in USD. */
+const COPY_MIN_USD = 30;
+
+/** Resolves a leaderboard trader id (any period) to its profile. */
+function findLeaderboardTrader(
+  id: string
+): { name: string; avatarSeed: string; countryCode: string; successRate: number; verified: boolean } | null {
+  for (const board of Object.values(INITIAL_LEADERBOARD)) {
+    const found = board.find((t) => t.id === id);
+    if (found) {
+      return {
+        name: found.name,
+        avatarSeed: found.avatar_seed,
+        countryCode: found.country_code,
+        successRate: found.success_rate,
+        verified: Boolean(found.verified),
+      };
+    }
+  }
+  return null;
+}
 function getRouteFromPath(): AppRoute {
   const path = window.location.pathname as AppRoute;
   return VALID_ROUTES.includes(path) ? path : '/';
@@ -137,6 +163,19 @@ export default function App() {
   const [transactions, setTransactions] = useState<TransactionRecord[]>(() => loadTransactions());
   const [tickets, setTickets] = useState<SupportTicket[]>(() => loadTickets());
   const [joinedTours, setJoinedTours] = useState<string[]>(() => loadJoinedTours());
+  const [copyTraders, setCopyTraders] = useState<CopyTrader[]>(() => loadCopyTraders());
+  const [copyPanelOpen, setCopyPanelOpen] = useState(false);
+
+  // Copy Trading is reached from the hamburger menu and the mobile bottom bar — never the scanner
+  const openCopyTrading = useCallback(() => {
+    if (!user) {
+      setAuthModal({ open: true, mode: 'login' });
+      return;
+    }
+    setCopyPanelOpen(true);
+  }, [user]);
+  const copyTradersRef = useRef<CopyTrader[]>(copyTraders);
+  copyTradersRef.current = copyTraders;
   const [toasts, setToasts] = useState<ToastNotice[]>([]);
 
   const pushToast = useCallback((notice: Omit<ToastNotice, 'id'>) => {
@@ -299,6 +338,10 @@ export default function App() {
       : realTotalKes;
 
   const sym = currency === 'USD' ? '$' : 'KSh';
+  const clampStakeKes = (kes: number) =>
+    Math.min(Math.max(Math.round(kes), settings.min_stake_kes), settings.max_stake_kes);
+  const formatKes = (kes: number) =>
+    `${sym} ${(currency === 'USD' ? kes / rate : kes).toLocaleString(undefined, { maximumFractionDigits: 2 })}`;
   const payoutMultiplier = selectedPair.payout_multiplier || settings.payout_multiplier;
 
   const tournaments: Tournament[] = useMemo(
@@ -333,7 +376,11 @@ export default function App() {
   };
 
   const handleExecuteTrade = useCallback(
-    (amountInActiveCurrency: number, direction: TradeDirection) => {
+    (
+      amountInActiveCurrency: number,
+      direction: TradeDirection,
+      origin?: { source: TradeRecord['source']; label?: string; mirroredIds?: string[] }
+    ) => {
       if (activeTrade) {
         pushToast({ kind: 'info', title: 'Wait until the active trade completes' });
         return;
@@ -381,6 +428,9 @@ export default function App() {
         setUser(updated);
         saveUser(updated);
       }
+
+      // Snapshot which traders this order is credited to, so settling reads a stable list
+      const mirrorsAtOpen = origin?.mirroredIds ?? [];
 
       const entryPrice = livePriceRef.current || selectedPair.base_price;
       const durationSec = settings.trade_duration_seconds || 10;
@@ -471,12 +521,32 @@ export default function App() {
           outcome,
           mode: newTrade.isReal ? 'real' : 'demo',
           createdAt: new Date().toISOString(),
+          source: origin?.source,
+          source_label: origin?.label,
         };
         setTrades((prev) => {
           const next = [record, ...prev];
           saveTrades(next);
           return next;
         });
+
+        // Credit / debit each trader this order was copied from
+        if (origin?.source === 'copy' && mirrorsAtOpen.length > 0) {
+          setCopyTraders((prev) => {
+            const next = prev.map((t) =>
+              mirrorsAtOpen.includes(t.traderId)
+                ? {
+                    ...t,
+                    wins: t.wins + (outcome === 'win' ? 1 : 0),
+                    losses: t.losses + (outcome === 'loss' ? 1 : 0),
+                  }
+                : t
+            );
+            saveCopyTraders(next);
+            return next;
+          });
+        }
+
         setActiveTrade(null);
       }, durationSec * 1000);
     },
@@ -493,9 +563,115 @@ export default function App() {
       selectedPair,
       payoutMultiplier,
       pushToast,
+      currency,
+      rate,
     ]
   );
 
+  // ── Copy trading ───────────────────────────────────────────────────────
+  // Subscriptions only record WHO the user follows and at what stake. Nothing here places
+  // an order: copied trades are always triggered explicitly by the user.
+  const handleCopyTrader = useCallback(
+    (traderId: string, stakeKes: number) => {
+      const named = findLeaderboardTrader(traderId);
+      if (!named) return;
+      const stake = clampStakeKes(stakeKes);
+      const alreadyFollowing = copyTradersRef.current.some((t) => t.traderId === traderId);
+      setCopyTraders((prev) => {
+        const existing = prev.find((t) => t.traderId === traderId);
+        const next = existing
+          ? prev.map((t) => (t.traderId === traderId ? { ...t, stakeKes: stake } : t))
+          : [
+              ...prev,
+              {
+                traderId,
+                name: named.name,
+                avatarSeed: named.avatarSeed,
+                countryCode: named.countryCode,
+                successRate: named.successRate,
+                verified: named.verified,
+                stakeKes: stake,
+                mode: isDemo ? 'demo' : 'real',
+                maxTrades: MAX_COPY_TRADES,
+                copiedCount: 0,
+                wins: 0,
+                losses: 0,
+                createdAt: new Date().toISOString(),
+              } satisfies CopyTrader,
+            ];
+        saveCopyTraders(next);
+        return next;
+      });
+      if (alreadyFollowing) {
+        pushToast({ kind: 'info', title: `Copy settings updated · ${named.name}`, subtitle: `Stake ${formatKes(stake)}` });
+      } else {
+        pushToast({
+          kind: 'info',
+          title: `Now following ${named.name}`,
+          subtitle: `${named.successRate}% success rate · stake ${formatKes(stake)}`,
+        });
+      }
+    },
+    [isDemo, settings.min_stake_kes, settings.max_stake_kes, currency, rate, pushToast]
+  );
+
+  const handleUpdateCopyTrader = useCallback(
+    (traderId: string, patch: Partial<CopyTrader>) => {
+      setCopyTraders((prev) => {
+        const next = prev.map((t) =>
+          t.traderId === traderId
+            ? { ...t, ...patch, stakeKes: patch.stakeKes ? clampStakeKes(patch.stakeKes) : t.stakeKes }
+            : t
+        );
+        saveCopyTraders(next);
+        return next;
+      });
+    },
+    [settings.min_stake_kes, settings.max_stake_kes]
+  );
+
+  const handleStopCopyTrader = useCallback(
+    (traderId: string) => {
+      setCopyTraders((prev) => {
+        const next = prev.filter((t) => t.traderId !== traderId);
+        saveCopyTraders(next);
+        return next;
+      });
+      pushToast({ kind: 'info', title: 'Stopped following trader' });
+    },
+    [pushToast]
+  );
+
+  // Copying a trade is always an explicit, user-initiated action — nothing fires on its own
+  const handleCopyTradeNow = useCallback(
+    (traderId: string, direction: TradeDirection, stakeKes: number) => {
+      const trader = copyTradersRef.current.find((t) => t.traderId === traderId);
+      if (!trader) {
+        pushToast({ kind: 'info', title: 'Follow this trader first' });
+        return;
+      }
+      // Copy trading has its own $30 floor on top of the platform minimum
+      const copyStakeKes = Math.max(clampStakeKes(stakeKes), Math.ceil(COPY_MIN_USD * rate));
+      if (copyStakeKes > settings.max_stake_kes) {
+        pushToast({ kind: 'error', title: 'Stake above the maximum for copy trading' });
+        return;
+      }
+      // Stakes are held in KES, matching the Trading Panel, so no conversion is needed here
+      handleExecuteTrade(copyStakeKes, direction, {
+        source: 'copy',
+        label: trader.name,
+        mirroredIds: [traderId],
+      });
+      setCopyTraders((prev) => {
+        const next = prev.map((t) =>
+          t.traderId === traderId ? { ...t, copiedCount: t.copiedCount + 1 } : t
+        );
+        saveCopyTraders(next);
+        return next;
+      });
+    },
+    [handleExecuteTrade, settings.min_stake_kes, settings.max_stake_kes, rate, pushToast]
+  );
   const handleDepositConfirmed = (
     amountKes: number,
     bonusKes: number,
@@ -721,6 +897,8 @@ export default function App() {
           setMobileTab('tournaments');
         }}
         onDepositClick={() => setDepositOpen(true)}
+        onCopyTradingClick={openCopyTrading}
+        copyTradingCount={copyTraders.length}
         onNavigate={(nextRoute) => {
           if (nextRoute === '/') setRightTab('chat');
           navigate(nextRoute);
@@ -984,6 +1162,22 @@ export default function App() {
                   </button>
                 );
               })}
+              <button
+                type="button"
+                onClick={openCopyTrading}
+                aria-label="Copy Trading"
+                className={`flex-1 flex flex-col items-center justify-center gap-0.5 text-[10px] font-semibold uppercase tracking-wider transition-colors ${
+                  copyPanelOpen ? 'text-[var(--theme-accent)] border-t-2 border-[var(--theme-accent)]' : 'text-gray-500'
+                }`}
+              >
+                <span className="relative">
+                  <Copy className="w-4 h-4" />
+                  {copyTraders.length > 0 && (
+                    <span className="absolute -top-0.5 -right-1.5 w-1.5 h-1.5 rounded-full bg-[#10b981]" />
+                  )}
+                </span>
+                <span>Copy</span>
+              </button>
             </div>
           </div>
 
@@ -1156,7 +1350,25 @@ export default function App() {
             currencySymbol={sym}
             activeCurrency={currency}
             showTriggerOnMobile={mobileTab === 'trade'}
-            onExecuteTrade={(dir, stake) => handleExecuteTrade(stake, dir)}
+            onExecuteTrade={(dir, stake) =>
+              handleExecuteTrade(stake, dir, { source: 'scanner', label: 'AI Scanner' })
+            }
+          />
+
+          {/* Copy Trading lives in the hamburger menu, not the AI Scanner */}
+          <CopyTradingModal
+            open={copyPanelOpen}
+            onClose={() => setCopyPanelOpen(false)}
+            copyTraders={copyTraders}
+            currency={currency}
+            conversionRate={rate}
+            minStake={settings.min_stake_kes}
+            maxStake={settings.max_stake_kes}
+            onCopyTrader={handleCopyTrader}
+            onUpdateCopyTrader={handleUpdateCopyTrader}
+            onStopCopyTrader={handleStopCopyTrader}
+            onCopyTradeNow={handleCopyTradeNow}
+            activeTrade={activeTrade}
           />
         </>
       )}

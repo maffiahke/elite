@@ -29,6 +29,8 @@ const TRADINGVIEW_ICON_URL: Record<string, string> = {
   FR: 'https://s3-symbol-logo.tradingview.com/country/FR.svg',
   IN: 'https://s3-symbol-logo.tradingview.com/country/IN.svg',
   NG: 'https://s3-symbol-logo.tradingview.com/country/NG.svg',
+  TZ: 'https://s3-symbol-logo.tradingview.com/country/TZ.svg',
+  UG: 'https://s3-symbol-logo.tradingview.com/country/UG.svg',
 
   // Crypto assets
   BTC: 'https://s3-symbol-logo.tradingview.com/crypto/XTVCBTC.svg',
@@ -61,7 +63,7 @@ const TRADINGVIEW_ICON_URL: Record<string, string> = {
   HSI: 'https://s3-symbol-logo.tradingview.com/indices/hang-seng.svg',
 };
 
-const FlagIcon: React.FC<{
+export const FlagIcon: React.FC<{
   code: string;
   size?: 'sm' | 'md';
   overlapped?: boolean;
