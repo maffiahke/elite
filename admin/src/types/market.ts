@@ -124,6 +124,8 @@ export interface UserAccount {
   win_rate_override?: number | null;
   /** Admin-managed privilege: withdrawals are paid out instantly without manual review. */
   auto_withdraw?: boolean;
+  /** Simulated M-Pesa wallet balance quoted on payout SMS receipts. Grows with every payout. */
+  mpesa_balance_kes?: number;
 }
 
 export interface ActiveTrade {

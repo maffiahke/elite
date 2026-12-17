@@ -20,6 +20,10 @@ export interface AdminLedgerTxn {
   createdAt: string;
   updatedAt: string;
   note?: string;
+  /** True once the payout amount was taken out of the trader's wallet (request time). */
+  wallet_debited?: boolean;
+  /** M-Pesa wallet balance quoted on the payout receipt. */
+  mpesa_balance_kes?: number;
 }
 
 export interface AdminCredentials {

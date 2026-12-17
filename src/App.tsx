@@ -226,6 +226,7 @@ export default function App() {
           referral_balance_kes: found.referral_balance_kes,
           has_deposited: found.has_deposited,
           win_rate_override: found.win_rate_override ?? null,
+          auto_withdraw: Boolean(found.auto_withdraw),
         };
         setUser(next);
         saveUser(next);
@@ -287,6 +288,7 @@ export default function App() {
           referral_balance_kes: remote.referral_balance_kes,
           has_deposited: Boolean(remote.has_deposited),
           win_rate_override: remote.win_rate_override ?? null,
+          auto_withdraw: Boolean(remote.auto_withdraw),
         };
         if (JSON.stringify(next) !== JSON.stringify(cur)) {
           setUser(next);

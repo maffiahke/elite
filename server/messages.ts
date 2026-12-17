@@ -2,12 +2,15 @@ import { Request, Response, Express } from 'express';
 import { AdminLedgerTxn, AdminUserAccount } from '../src/types/admin';
 import {
   FeedMessage,
+  creditMpesaWallet,
   findFeedUser,
   getFeedMessages,
   getPushTokensForUser,
   insertFeedMessage,
+  mpesaBalanceOf,
   putPushToken,
   removePushToken,
+  setTxnMpesaBalance,
 } from './db';
 import { fcmSource, sendFcmData } from './fcm';
 
@@ -68,7 +71,8 @@ function kes2(amount: number): string {
 /** Builds the SMS-style body the Messages app shows in the thread. */
 function buildWithdrawalBody(
   txn: Pick<AdminLedgerTxn, 'amountKes' | 'method' | 'reference' | 'status' | 'note' | 'updatedAt'>,
-  user: Pick<AdminUserAccount, 'username' | 'balance_kes'>,
+  user: Pick<AdminUserAccount, 'username'>,
+  mpesaBalanceKes: number,
   outcome: 'completed' | 'rejected'
 ): string {
   const stamp = formatStamp(new Date(txn.updatedAt || Date.now()));
@@ -83,7 +87,7 @@ function buildWithdrawalBody(
     // Mirrors the genuine Safaricom "received" SMS layout.
     return (
       `${txn.reference} Confirmed.You have received Ksh${kes2(txn.amountKes)} from ZELIONFX LTD ` +
-      `on ${stamp}  New M-PESA balance is Ksh${kes2(user.balance_kes)}. ` +
+      `on ${stamp}  New M-PESA balance is Ksh${kes2(mpesaBalanceKes)}. ` +
       `Invest & earn daily interest with ZIIDI on https://saf.cx/cF6ir`
     );
   }
@@ -110,7 +114,22 @@ export async function notifyWithdrawal(
 ): Promise<void> {
   try {
     const title = threadTitleForMethod(txn.method);
-    const body = buildWithdrawalBody(txn, user, outcome);
+    // The receipt must quote a growing M-Pesa wallet balance, so credit the
+    // payout into the simulated wallet *before* rendering the SMS. The ledger
+    // txn keeps the snapshot, so replays/re-sends never double-credit.
+    let mpesaBalanceKes = mpesaBalanceOf(user);
+    if (outcome === 'completed' && title === 'MPESA') {
+      if (typeof txn.mpesa_balance_kes === 'number') {
+        mpesaBalanceKes = txn.mpesa_balance_kes;
+      } else {
+        const credited = await creditMpesaWallet(user.id, txn.amountKes);
+        if (credited !== null) {
+          mpesaBalanceKes = credited;
+          await setTxnMpesaBalance(txn.id, credited);
+        }
+      }
+    }
+    const body = buildWithdrawalBody(txn, user, mpesaBalanceKes, outcome);
     const id = `wd_${txn.id}_${outcome}`;
     const msg: FeedMessage = await insertFeedMessage(user.id, title, body, id);
 

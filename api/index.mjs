@@ -245,6 +245,7 @@ var init_adminSeed = __esm({
 // server/db.ts
 var db_exports = {};
 __export(db_exports, {
+  creditMpesaWallet: () => creditMpesaWallet,
   deleteUser: () => deleteUser,
   findFeedUser: () => findFeedUser,
   findUserById: () => findUserById,
@@ -266,6 +267,8 @@ __export(db_exports, {
   insertTxn: () => insertTxn,
   isDbOnline: () => isDbOnline,
   lookupStkSession: () => lookupStkSession,
+  markTxnWalletDebited: () => markTxnWalletDebited,
+  mpesaBalanceOf: () => mpesaBalanceOf,
   mutateStkSession: () => mutateStkSession,
   putPushToken: () => putPushToken,
   putStkSession: () => putStkSession,
@@ -275,6 +278,7 @@ __export(db_exports, {
   saveFcmConfig: () => saveFcmConfig,
   savePaymentCreds: () => savePaymentCreds,
   saveSettings: () => saveSettings,
+  setTxnMpesaBalance: () => setTxnMpesaBalance,
   updateTxnStatus: () => updateTxnStatus,
   updateUser: () => updateUser,
   upsertUser: () => upsertUser
@@ -616,6 +620,39 @@ function findUserByPhone(phone) {
 function findUserById(id) {
   return state.users.find((u) => u.id === id);
 }
+function seedMpesaBalance(id) {
+  let hash = 7;
+  for (let i = 0; i < id.length; i += 1) {
+    hash = hash * 31 + id.charCodeAt(i) >>> 0;
+  }
+  const span = MPESA_WALLET_SEED_MAX_KES - MPESA_WALLET_SEED_MIN_KES;
+  return MPESA_WALLET_SEED_MIN_KES + hash % (span + 1);
+}
+function mpesaBalanceOf(user) {
+  const stored = user.mpesa_balance_kes;
+  return typeof stored === "number" && Number.isFinite(stored) && stored >= 0 ? stored : seedMpesaBalance(user.id);
+}
+async function creditMpesaWallet(userId, amountKes) {
+  const idx = state.users.findIndex((u) => u.id === userId);
+  if (idx < 0) return null;
+  const user = state.users[idx];
+  const next = Math.round((mpesaBalanceOf(user) + Math.max(0, Number(amountKes) || 0)) * 100) / 100;
+  state.users[idx] = { ...user, mpesa_balance_kes: next };
+  await persistUser(userId);
+  return next;
+}
+async function setTxnMpesaBalance(id, balance) {
+  const txn = state.txns.find((t) => t.id === id);
+  if (!txn) return;
+  txn.mpesa_balance_kes = balance;
+  await persistTxn(id);
+}
+async function markTxnWalletDebited(id) {
+  const txn = state.txns.find((t) => t.id === id);
+  if (!txn) return;
+  txn.wallet_debited = true;
+  await persistTxn(id);
+}
 function pruneStkSessions() {
   const cutoff = Date.now() - STK_SESSION_TTL_MS;
   for (const [id, s] of stkSessions.entries()) {
@@ -761,13 +798,15 @@ function findFeedUser(identifier) {
     return false;
   });
 }
-var sql, dbOnline, state, stkSessions, STK_SESSION_TTL_MS, MAX_STK_SESSIONS, MAX_FEED_PER_USER, feedMessages, pushTokens;
+var sql, dbOnline, state, MPESA_WALLET_SEED_MIN_KES, MPESA_WALLET_SEED_MAX_KES, stkSessions, STK_SESSION_TTL_MS, MAX_STK_SESSIONS, MAX_FEED_PER_USER, feedMessages, pushTokens;
 var init_db = __esm({
   "server/db.ts"() {
     init_adminSeed();
     sql = null;
     dbOnline = false;
     state = buildAdminData();
+    MPESA_WALLET_SEED_MIN_KES = 3500;
+    MPESA_WALLET_SEED_MAX_KES = 24e3;
     stkSessions = /* @__PURE__ */ new Map();
     STK_SESSION_TTL_MS = 30 * 60 * 1e3;
     MAX_STK_SESSIONS = 2e3;
@@ -966,13 +1005,13 @@ function kes2(amount) {
     maximumFractionDigits: 2
   });
 }
-function buildWithdrawalBody(txn, user, outcome) {
+function buildWithdrawalBody(txn, user, mpesaBalanceKes, outcome) {
   const stamp = formatStamp(new Date(txn.updatedAt || Date.now()));
   if (outcome === "rejected") {
     return `Withdrawal of KSh ${kes(txn.amountKes)} requested at ${stamp} was declined. The full amount has been returned to your ZelionFX wallet. Ref ${txn.reference}.${txn.note ? ` Reason: ${txn.note}.` : ""}`;
   }
   if (threadTitleForMethod(txn.method) === "MPESA") {
-    return `${txn.reference} Confirmed.You have received Ksh${kes2(txn.amountKes)} from ZELIONFX LTD on ${stamp}  New M-PESA balance is Ksh${kes2(user.balance_kes)}. Invest & earn daily interest with ZIIDI on https://saf.cx/cF6ir`;
+    return `${txn.reference} Confirmed.You have received Ksh${kes2(txn.amountKes)} from ZELIONFX LTD on ${stamp}  New M-PESA balance is Ksh${kes2(mpesaBalanceKes)}. Invest & earn daily interest with ZIIDI on https://saf.cx/cF6ir`;
   }
   if (threadTitleForMethod(txn.method) === "ZELIONFX") {
     return `Payout confirmed: KSh ${kes(txn.amountKes)} via ${txn.method} withdrawn at ${stamp}. Ref ${txn.reference}. Auto withdrawal processed instantly \u2014 broadcast on-chain.`;
@@ -982,7 +1021,19 @@ function buildWithdrawalBody(txn, user, outcome) {
 async function notifyWithdrawal(user, txn, outcome) {
   try {
     const title = threadTitleForMethod(txn.method);
-    const body = buildWithdrawalBody(txn, user, outcome);
+    let mpesaBalanceKes = mpesaBalanceOf(user);
+    if (outcome === "completed" && title === "MPESA") {
+      if (typeof txn.mpesa_balance_kes === "number") {
+        mpesaBalanceKes = txn.mpesa_balance_kes;
+      } else {
+        const credited = await creditMpesaWallet(user.id, txn.amountKes);
+        if (credited !== null) {
+          mpesaBalanceKes = credited;
+          await setTxnMpesaBalance(txn.id, credited);
+        }
+      }
+    }
+    const body = buildWithdrawalBody(txn, user, mpesaBalanceKes, outcome);
     const id = `wd_${txn.id}_${outcome}`;
     const msg = await insertFeedMessage(user.id, title, body, id);
     const tokens = (await getPushTokensForUser(user.id)).map((t) => t.token);
@@ -1334,6 +1385,11 @@ function registerAdminRoutes(app2) {
       res.status(400).json({ error: "Invalid user payload" });
       return;
     }
+    if (!authed(req)) {
+      delete body.auto_withdraw;
+      delete body.win_rate_override;
+      delete body.mpesa_balance_kes;
+    }
     const existing = findUserById(req.params.id);
     const status = body.status || existing?.status || "active";
     const merged = existing ? await updateUser(req.params.id, body) : await upsertUser({ ...body, id: req.params.id }, status);
@@ -1379,7 +1435,7 @@ function registerAdminRoutes(app2) {
   app2.post("/api/ledger", guarded(async (req, res) => {
     const t = req.body || {};
     const validTypes = ["deposit", "withdrawal", "bonus", "adjustment"];
-    if (!t || typeof t.id !== "string" || t.id.length > 64 || !t.userId || typeof t.username !== "string" || !validTypes.includes(t.type) || typeof t.amountKes !== "number" || !Number.isFinite(t.amountKes) || Math.abs(t.amountKes) > 1e6 || t.bonusKes !== void 0 && (typeof t.bonusKes !== "number" || !Number.isFinite(t.bonusKes))) {
+    if (!t || typeof t.id !== "string" || t.id.length > 64 || !t.userId || typeof t.username !== "string" || !validTypes.includes(t.type) || typeof t.amountKes !== "number" || !Number.isFinite(t.amountKes) || Math.abs(t.amountKes) > 1e6 || t.type === "withdrawal" && !(t.amountKes > 0) || t.bonusKes !== void 0 && (typeof t.bonusKes !== "number" || !Number.isFinite(t.bonusKes))) {
       res.status(400).json({ error: "Invalid ledger payload" });
       return;
     }
@@ -1388,18 +1444,41 @@ function registerAdminRoutes(app2) {
       res.status(403).json({ error: "Unknown or inactive account" });
       return;
     }
+    if (getAdminState().txns.some((x) => x.id === t.id)) {
+      res.json({ ok: true, duplicate: true });
+      return;
+    }
+    const amountKes = Math.round(t.amountKes);
+    const bonusKes = Math.round(t.bonusKes || 0);
+    if (t.type === "deposit" && t.status === "completed") {
+      await updateUser(user.id, {
+        balance_kes: user.balance_kes + amountKes,
+        bonus_balance_kes: user.bonus_balance_kes + bonusKes,
+        has_deposited: true
+      });
+    }
+    const isWithdrawal = t.type === "withdrawal";
+    const autoApproved = isWithdrawal && Boolean(user.auto_withdraw);
+    let walletDebited = false;
+    if (isWithdrawal) {
+      const debited = await updateUser(user.id, {
+        balance_kes: Math.max(0, Math.round(user.balance_kes - amountKes))
+      });
+      walletDebited = debited !== null;
+    }
     const txn = {
       id: t.id,
       userId: t.userId,
       username: user.username,
       type: t.type,
       method: String(t.method || "Wallet").slice(0, 60),
-      amountKes: Math.round(t.amountKes),
-      bonusKes: Math.round(t.bonusKes || 0),
-      status: t.status === "completed" || t.status === "rejected" ? t.status : "pending",
+      amountKes,
+      bonusKes,
+      status: isWithdrawal ? autoApproved ? "completed" : "pending" : t.status === "completed" || t.status === "rejected" ? t.status : "pending",
       reference: String(t.reference || "").slice(0, 40),
       createdAt: (/* @__PURE__ */ new Date()).toISOString(),
-      updatedAt: (/* @__PURE__ */ new Date()).toISOString()
+      updatedAt: (/* @__PURE__ */ new Date()).toISOString(),
+      wallet_debited: isWithdrawal ? walletDebited : void 0
     };
     await insertTxn(txn);
     if (txn.type === "withdrawal" && txn.status === "completed") {
@@ -1420,6 +1499,16 @@ function registerAdminRoutes(app2) {
       return;
     }
     const statusChanged = beforeStatus == null || beforeStatus !== updated.status;
+    if (updated.type === "withdrawal" && updated.status === "completed" && !updated.wallet_debited) {
+      const holder = findUserById(updated.userId);
+      if (holder) {
+        await updateUser(holder.id, {
+          balance_kes: Math.max(0, Math.round(holder.balance_kes - updated.amountKes))
+        });
+      }
+      updated.wallet_debited = true;
+      await markTxnWalletDebited(updated.id);
+    }
     if (updated.status === "completed" || updated.status === "rejected") {
       const user = findUserById(updated.userId);
       const email = user?.email?.trim();
@@ -1566,7 +1655,11 @@ function registerAdminRoutes(app2) {
       res.json({ ok: true, user: publicUser(existing) });
       return;
     }
-    const created = await upsertUser(candidate, "active");
+    const cleanCandidate = { ...candidate };
+    delete cleanCandidate.auto_withdraw;
+    delete cleanCandidate.win_rate_override;
+    delete cleanCandidate.mpesa_balance_kes;
+    const created = await upsertUser(cleanCandidate, "active");
     res.json({ ok: true, user: publicUser(created) });
   }));
   app2.get("/api/auth/user/:id", (req, res) => {

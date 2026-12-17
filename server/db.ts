@@ -478,6 +478,63 @@ export function findUserById(id: string): AdminUserAccount | undefined {
   return state.users.find((u) => u.id === id);
 }
 
+// ---- Simulated M-Pesa wallet (the "New M-PESA balance" on payout receipts) ----
+// A payout receipt must quote a mobile-money balance that grows with every
+// withdrawal — not the trading wallet, which shrinks. The wallet is seeded once
+// from the account id, then credited by each completed M-Pesa payout.
+const MPESA_WALLET_SEED_MIN_KES = 3_500;
+const MPESA_WALLET_SEED_MAX_KES = 24_000;
+
+function seedMpesaBalance(id: string): number {
+  let hash = 7;
+  for (let i = 0; i < id.length; i += 1) {
+    hash = (hash * 31 + id.charCodeAt(i)) >>> 0;
+  }
+  const span = MPESA_WALLET_SEED_MAX_KES - MPESA_WALLET_SEED_MIN_KES;
+  return MPESA_WALLET_SEED_MIN_KES + (hash % (span + 1));
+}
+
+/** Current simulated M-Pesa balance (seeded on first use; never the trading wallet). */
+export function mpesaBalanceOf(
+  user: Pick<AdminUserAccount, 'id' | 'mpesa_balance_kes'>
+): number {
+  const stored = user.mpesa_balance_kes;
+  return typeof stored === 'number' && Number.isFinite(stored) && stored >= 0
+    ? stored
+    : seedMpesaBalance(user.id);
+}
+
+/** Credit a completed M-Pesa payout into the simulated wallet and persist it. */
+export async function creditMpesaWallet(
+  userId: string,
+  amountKes: number
+): Promise<number | null> {
+  const idx = state.users.findIndex((u) => u.id === userId);
+  if (idx < 0) return null;
+  const user = state.users[idx];
+  const next =
+    Math.round((mpesaBalanceOf(user) + Math.max(0, Number(amountKes) || 0)) * 100) / 100;
+  state.users[idx] = { ...user, mpesa_balance_kes: next };
+  await persistUser(userId);
+  return next;
+}
+
+/** Persist the receipt's balance snapshot on the ledger txn (idempotent replays). */
+export async function setTxnMpesaBalance(id: string, balance: number): Promise<void> {
+  const txn = state.txns.find((t) => t.id === id);
+  if (!txn) return;
+  txn.mpesa_balance_kes = balance;
+  await persistTxn(id);
+}
+
+/** Mark a withdrawal as already debited from the trader's wallet. */
+export async function markTxnWalletDebited(id: string): Promise<void> {
+  const txn = state.txns.find((t) => t.id === id);
+  if (!txn) return;
+  txn.wallet_debited = true;
+  await persistTxn(id);
+}
+
 // ---- M-Pesa STK Push sessions (stored in Neon; hot-cached in memory) ----
 // Memory is only a cache: a callback or status poll may land on a different
 // serverless instance than the one that created the session, so lookups fall

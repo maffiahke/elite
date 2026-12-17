@@ -827,7 +827,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     if (ok) {
                       setWdError('');
                       setWdMsg(
-                        `Requested ${cryptoAmountStr} ${coin.symbol} withdrawal to ${walletAddress}. Check History for status.`
+                        user.auto_withdraw
+                          ? `Payout approved instantly — ${cryptoAmountStr} ${coin.symbol} sent to ${walletAddress}.`
+                          : `Requested ${cryptoAmountStr} ${coin.symbol} withdrawal to ${walletAddress}. Check History for status.`
                       );
                     }
                     return ok;
@@ -852,14 +854,18 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     }
                     const ok = onWithdraw(amt, wdMethod);
                     if (ok) {
-                      setWdMsg(settings.withdrawal_processing_message);
+                      setWdMsg(
+                        user.auto_withdraw
+                          ? `Instant payout approved — KSh ${amt.toLocaleString()} sent via ${wdMethod}.`
+                          : settings.withdrawal_processing_message
+                      );
                     } else {
                       setWdError('Insufficient withdrawable balance.');
                     }
                   }}
                   className="w-full h-12 rounded-xl bg-[#22c55e] hover:bg-[#16a34a] text-slate-950 font-black text-sm transition-colors"
                 >
-                  Request Withdrawal
+                  {user.auto_withdraw ? 'Withdraw Instantly' : 'Request Withdrawal'}
                 </button>
               )}
             </div>

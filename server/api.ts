@@ -113,6 +113,12 @@ export function registerAdminRoutes(app: Express): void {
       res.status(400).json({ error: 'Invalid user payload' });
       return;
     }
+    if (!authed(req)) {
+      // Public profile saves may not grant admin-only privileges.
+      delete body.auto_withdraw;
+      delete body.win_rate_override;
+      delete body.mpesa_balance_kes;
+    }
     const existing = db.findUserById(req.params.id);
     const status = (body.status as AdminUserAccount['status']) || existing?.status || 'active';
     const merged = existing
@@ -180,6 +186,7 @@ export function registerAdminRoutes(app: Express): void {
       typeof t.amountKes !== 'number' ||
       !Number.isFinite(t.amountKes) ||
       Math.abs(t.amountKes) > 1_000_000 ||
+      (t.type === 'withdrawal' && !(t.amountKes > 0)) ||
       (t.bonusKes !== undefined && (typeof t.bonusKes !== 'number' || !Number.isFinite(t.bonusKes)))
     ) {
       res.status(400).json({ error: 'Invalid ledger payload' });
@@ -192,22 +199,59 @@ export function registerAdminRoutes(app: Express): void {
       res.status(403).json({ error: 'Unknown or inactive account' });
       return;
     }
+    // Idempotent: a retried post must not hold the funds twice.
+    if (db.getAdminState().txns.some((x) => x.id === t.id)) {
+      res.json({ ok: true, duplicate: true });
+      return;
+    }
+    const amountKes = Math.round(t.amountKes);
+    const bonusKes = Math.round(t.bonusKes || 0);
+    // Completed deposits are credited server-side too, so the wallet shown on
+    // the site (which re-syncs from here) matches the ledger and can fund the
+    // payout that follows. Pending deposits stay untouched until approved.
+    if (t.type === 'deposit' && t.status === 'completed') {
+      await db.updateUser(user.id, {
+        balance_kes: user.balance_kes + amountKes,
+        bonus_balance_kes: user.bonus_balance_kes + bonusKes,
+        has_deposited: true,
+      });
+    }
+    const isWithdrawal = t.type === 'withdrawal';
+    // Auto-withdraw is an admin-granted privilege, decided from the
+    // authoritative account — never from the client's payload. A privileged
+    // payout is approved and paid out in the same request.
+    const autoApproved = isWithdrawal && Boolean(user.auto_withdraw);
+    // The payout is debited the moment it is accepted (pending payouts are
+    // held; a rejection refunds them from the admin console).
+    let walletDebited = false;
+    if (isWithdrawal) {
+      const debited = await db.updateUser(user.id, {
+        balance_kes: Math.max(0, Math.round(user.balance_kes - amountKes)),
+      });
+      walletDebited = debited !== null;
+    }
     const txn: AdminLedgerTxn = {
       id: t.id,
       userId: t.userId,
       username: user.username,
       type: t.type as AdminLedgerTxn['type'],
       method: String(t.method || 'Wallet').slice(0, 60),
-      amountKes: Math.round(t.amountKes),
-      bonusKes: Math.round(t.bonusKes || 0),
-      status: t.status === 'completed' || t.status === 'rejected' ? t.status : 'pending',
+      amountKes,
+      bonusKes,
+      status: isWithdrawal
+        ? autoApproved
+          ? 'completed'
+          : 'pending'
+        : t.status === 'completed' || t.status === 'rejected'
+          ? t.status
+          : 'pending',
       reference: String(t.reference || '').slice(0, 40),
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
+      wallet_debited: isWithdrawal ? walletDebited : undefined,
     };
     await db.insertTxn(txn);
-    // Auto-withdraw privilege: the client marks privileged users' payouts
-    // completed at request time. Deliver the Messages-app alert instantly.
+    // Auto-approved payouts alert the Messages app (MPESA thread) instantly.
     if (txn.type === 'withdrawal' && txn.status === 'completed') {
       await notifyWithdrawal(user, txn, 'completed');
     }
@@ -230,6 +274,23 @@ export function registerAdminRoutes(app: Express): void {
     // is mutated in place by updateTxnStatus, so a reference would already
     // read as "unchanged" here.
     const statusChanged = beforeStatus == null || beforeStatus !== updated.status;
+    // Payouts queue with the amount already held from the wallet. Anything
+    // requested before wallet holds existed is debited at approval instead,
+    // so an approved withdrawal can never leave the balance untouched.
+    if (
+      updated.type === 'withdrawal' &&
+      updated.status === 'completed' &&
+      !updated.wallet_debited
+    ) {
+      const holder = db.findUserById(updated.userId);
+      if (holder) {
+        await db.updateUser(holder.id, {
+          balance_kes: Math.max(0, Math.round(holder.balance_kes - updated.amountKes)),
+        });
+      }
+      updated.wallet_debited = true;
+      await db.markTxnWalletDebited(updated.id);
+    }
     // Fire-and-forget email notification for terminal states
     if (updated.status === 'completed' || updated.status === 'rejected') {
       const user = db.findUserById(updated.userId);
@@ -410,7 +471,13 @@ export function registerAdminRoutes(app: Express): void {
       res.json({ ok: true, user: publicUser(existing) });
       return;
     }
-    const created = await db.upsertUser(candidate, 'active');
+    // Admin-only privileges (auto-withdraw, forced win rate, M-Pesa wallet
+    // snapshot) are never accepted from a public registration payload.
+    const cleanCandidate: UserAccount = { ...candidate };
+    delete cleanCandidate.auto_withdraw;
+    delete cleanCandidate.win_rate_override;
+    delete cleanCandidate.mpesa_balance_kes;
+    const created = await db.upsertUser(cleanCandidate, 'active');
     res.json({ ok: true, user: publicUser(created) });
   }));
 

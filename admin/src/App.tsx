@@ -21,7 +21,9 @@ export default function App() {
           bonus_balance_kes: target.bonus_balance_kes + txn.bonusKes,
           has_deposited: true,
         });
-      } else {
+      } else if (txn.wallet_debited === true) {
+        // Refund only what was actually held. Legacy payouts queued before
+        // wallet holds existed were never debited, so refunding would inflate.
         updateAdminUser(txn.userId, {
           balance_kes: Math.max(0, target.balance_kes + txn.amountKes),
         });
