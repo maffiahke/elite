@@ -1596,13 +1596,29 @@ function registerAdminRoutes(app2) {
       res.status(401).json({ error: "Unauthorized" });
       return;
     }
-    const { username, password } = req.body;
-    if (!username || !password || password.length < 6) {
-      res.status(400).json({ error: "Username and 6+ char password required" });
+    const { username, currentPassword, password } = req.body || {};
+    const creds = getAdminState().admin;
+    const nextUsername = (username ?? creds.username).trim();
+    const changingPassword = typeof password === "string" && password.length > 0;
+    if (!nextUsername) {
+      res.status(400).json({ error: "Username is required" });
       return;
     }
-    await saveAdminCreds({ username: username.trim(), password });
-    res.json({ ok: true });
+    if (changingPassword) {
+      if (!currentPassword || currentPassword !== creds.password) {
+        res.status(400).json({ error: "Current password is incorrect" });
+        return;
+      }
+      if (password.length < 6) {
+        res.status(400).json({ error: "New password must be at least 6 characters" });
+        return;
+      }
+    }
+    await saveAdminCreds({
+      username: nextUsername,
+      password: changingPassword ? password : creds.password
+    });
+    res.json({ ok: true, admin: { username: nextUsername } });
   }));
   app2.get("/api/admin/payment-creds", (req, res) => {
     if (!authed(req)) {

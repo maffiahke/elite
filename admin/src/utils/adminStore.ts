@@ -491,9 +491,51 @@ export function logoutAdmin(): void {
   }
 }
 
-export function updateAdminCredentials(creds: AdminCredentials): void {
-  setAdminData((d) => ({ ...d, admin: creds }));
-  void serverSend('/api/admin/credentials', 'PUT', creds);
+export interface CredentialUpdateInput {
+  username?: string;
+  /** Required only when setting a new password. */
+  currentPassword?: string;
+  /** New password; omit to keep the existing one. */
+  password?: string;
+}
+
+export interface CredentialUpdateResult {
+  ok: boolean;
+  error?: string;
+}
+
+/**
+ * Save the console account. Returns the server's verdict so the UI can show
+ * real errors instead of optimistically claiming success.
+ */
+export async function updateAdminCredentials(
+  input: CredentialUpdateInput
+): Promise<CredentialUpdateResult> {
+  try {
+    const res = await fetch('/api/admin/credentials', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', ...authHeaders() },
+      body: JSON.stringify(input),
+    });
+    const body = (await res.json().catch(() => ({}))) as { error?: string; admin?: { username: string } };
+    if (!res.ok) {
+      if (res.status === 401) serverOnline = false;
+      return { ok: false, error: body.error || 'Could not update credentials' };
+    }
+    serverOnline = true;
+    // Mirror locally for the offline fallback; no second request is sent.
+    setAdminData((d) => ({
+      ...d,
+      admin: {
+        username: body.admin?.username ?? input.username ?? d.admin.username,
+        password: input.password ?? d.admin.password,
+      },
+    }));
+    return { ok: true };
+  } catch {
+    serverOnline = false;
+    return { ok: false, error: 'Server unreachable — try again.' };
+  }
 }
 
 export function loadPublicSettings(): PublicSettings {

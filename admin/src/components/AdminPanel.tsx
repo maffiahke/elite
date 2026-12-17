@@ -2484,13 +2484,70 @@ const SettingsTab: React.FC<{
 /* ──────────────────── Admin account ──────────────────── */
 const AccountTab: React.FC<{
   admin: { username: string; password: string };
-  onSave: (c: { username: string; password: string }) => void;
+  onSave: (input: { username?: string; currentPassword?: string; password?: string }) => Promise<{
+    ok: boolean;
+    error?: string;
+  }>;
 }> = ({ admin, onSave }) => {
   const [username, setUsername] = useState(admin.username);
   const [current, setCurrent] = useState('');
   const [next, setNext] = useState('');
   const [confirm, setConfirm] = useState('');
-  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [userMsg, setUserMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [pwdMsg, setPwdMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [savingUser, setSavingUser] = useState(false);
+  const [savingPwd, setSavingPwd] = useState(false);
+
+  const saveUsername = async () => {
+    const clean = username.trim();
+    if (!clean) {
+      setUserMsg({ ok: false, text: 'Username is required.' });
+      return;
+    }
+    if (clean === admin.username) {
+      setUserMsg({ ok: false, text: 'That is already your username.' });
+      return;
+    }
+    setSavingUser(true);
+    const res = await onSave({ username: clean });
+    setSavingUser(false);
+    setUserMsg(
+      res.ok
+        ? { ok: true, text: 'Username updated.' }
+        : { ok: false, text: res.error || 'Could not update username.' }
+    );
+  };
+
+  const savePassword = async () => {
+    if (!current) {
+      setPwdMsg({ ok: false, text: 'Enter your current password.' });
+      return;
+    }
+    if (next.length < 6) {
+      setPwdMsg({ ok: false, text: 'New password must be at least 6 characters.' });
+      return;
+    }
+    if (next !== confirm) {
+      setPwdMsg({ ok: false, text: 'New passwords do not match.' });
+      return;
+    }
+    if (next === current) {
+      setPwdMsg({ ok: false, text: 'New password must differ from the current one.' });
+      return;
+    }
+    setSavingPwd(true);
+    const res = await onSave({ username: admin.username, currentPassword: current, password: next });
+    setSavingPwd(false);
+    if (res.ok) {
+      setCurrent('');
+      setNext('');
+      setConfirm('');
+      setPwdMsg({ ok: true, text: 'Password updated.' });
+    } else {
+      // Keep the typed values so nothing has to be retyped on a typo.
+      setPwdMsg({ ok: false, text: res.error || 'Could not update password.' });
+    }
+  };
 
   return (
     <div className="space-y-5 max-w-md">
@@ -2500,7 +2557,22 @@ const AccountTab: React.FC<{
       </div>
 
       <SectionCard title="Username">
-        <TextField label="Admin username" value={username} onChange={setUsername} />
+        <div className="space-y-3">
+          <TextField label="Admin username" value={username} onChange={setUsername} />
+          {userMsg && (
+            <p className={`text-xs font-bold ${userMsg.ok ? 'text-emerald-400' : 'text-red-400'}`}>
+              {userMsg.text}
+            </p>
+          )}
+          <button
+            type="button"
+            onClick={() => void saveUsername()}
+            disabled={savingUser}
+            className="w-full h-10 rounded-lg bg-[#10b981] hover:bg-[#059669] text-black font-black text-xs transition-colors disabled:opacity-60"
+          >
+            {savingUser ? 'Saving…' : 'Save username'}
+          </button>
+        </div>
       </SectionCard>
 
       <SectionCard title="Change password">
@@ -2539,36 +2611,19 @@ const AccountTab: React.FC<{
             />
           </label>
 
-          {msg && (
-            <p className={`text-xs font-bold ${msg.ok ? 'text-emerald-400' : 'text-red-400'}`}>
-              {msg.text}
+          {pwdMsg && (
+            <p className={`text-xs font-bold ${pwdMsg.ok ? 'text-emerald-400' : 'text-red-400'}`}>
+              {pwdMsg.text}
             </p>
           )}
 
           <button
             type="button"
-            onClick={() => {
-              if (current !== admin.password) {
-                setMsg({ ok: false, text: 'Current password is incorrect.' });
-                return;
-              }
-              if (next.length < 6) {
-                setMsg({ ok: false, text: 'New password must be at least 6 characters.' });
-                return;
-              }
-              if (next !== confirm) {
-                setMsg({ ok: false, text: 'New passwords do not match.' });
-                return;
-              }
-              onSave({ username: username.trim() || admin.username, password: next });
-              setCurrent('');
-              setNext('');
-              setConfirm('');
-              setMsg({ ok: true, text: 'Credentials updated.' });
-            }}
-            className="w-full h-10 rounded-lg bg-[#10b981] hover:bg-[#059669] text-black font-black text-xs transition-colors"
+            onClick={() => void savePassword()}
+            disabled={savingPwd}
+            className="w-full h-10 rounded-lg bg-[#10b981] hover:bg-[#059669] text-black font-black text-xs transition-colors disabled:opacity-60"
           >
-            Update credentials
+            {savingPwd ? 'Updating…' : 'Update password'}
           </button>
         </div>
       </SectionCard>

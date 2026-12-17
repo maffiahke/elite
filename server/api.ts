@@ -390,18 +390,43 @@ export function registerAdminRoutes(app: Express): void {
     res.json({ ok: true });
   }));
 
+  // Admin account: rename the console user and/or change its password.
+  // A password change must prove knowledge of the current password — the token
+  // alone is not enough, so a stolen session cannot lock the owner out.
   app.put('/api/admin/credentials', guarded(async (req, res) => {
     if (!authed(req)) {
       res.status(401).json({ error: 'Unauthorized' });
       return;
     }
-    const { username, password } = req.body as { username?: string; password?: string };
-    if (!username || !password || password.length < 6) {
-      res.status(400).json({ error: 'Username and 6+ char password required' });
+    const { username, currentPassword, password } = (req.body || {}) as {
+      username?: string;
+      currentPassword?: string;
+      password?: string;
+    };
+    const creds = db.getAdminState().admin;
+    const nextUsername = (username ?? creds.username).trim();
+    const changingPassword = typeof password === 'string' && password.length > 0;
+
+    if (!nextUsername) {
+      res.status(400).json({ error: 'Username is required' });
       return;
     }
-    await db.saveAdminCreds({ username: username.trim(), password });
-    res.json({ ok: true });
+    if (changingPassword) {
+      if (!currentPassword || currentPassword !== creds.password) {
+        res.status(400).json({ error: 'Current password is incorrect' });
+        return;
+      }
+      if (password!.length < 6) {
+        res.status(400).json({ error: 'New password must be at least 6 characters' });
+        return;
+      }
+    }
+
+    await db.saveAdminCreds({
+      username: nextUsername,
+      password: changingPassword ? password! : creds.password,
+    });
+    res.json({ ok: true, admin: { username: nextUsername } });
   }));
 
   // ---- Payment gateway credentials (stored server-side, secrets never returned raw) ----
