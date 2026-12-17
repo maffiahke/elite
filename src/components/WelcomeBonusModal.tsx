@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { CheckCircle2, Loader2, Phone, ShieldCheck, X } from 'lucide-react';
 import { CurrencyCode, UserAccount } from '../types/market';
 import { initiateMpesaStk, waitForMpesaStkConfirmation } from '../utils/mpesa';
+import { maskUsername } from '../utils/privacy';
 
 interface WelcomeBonusModalProps {
   open: boolean;
@@ -132,7 +133,7 @@ export const WelcomeBonusModal: React.FC<WelcomeBonusModalProps> = ({
         phone,
         amountKes: parsedAmount,
         tillType: 'buygoods',
-        accountReference: user.username || 'ZelionFX',
+        accountReference: user.username || 'EliteFX',
       });
       setStkMessage(initRes.customerMessage);
 
@@ -285,7 +286,7 @@ export const WelcomeBonusModal: React.FC<WelcomeBonusModalProps> = ({
             <div className="text-center pr-6 pl-2">
               <h2 className="text-xl sm:text-[22px] font-black tracking-tight flex items-center justify-center gap-2 flex-wrap">
                 <span aria-hidden="true">🎉</span>
-                <span>Welcome, {user.username}!</span>
+                <span>Welcome, {maskUsername(user.username)}!</span>
               </h2>
               <p className="text-sm text-gray-600 dark:text-gray-300 mt-1.5 leading-snug">
                 Make your first deposit and get up to 200% bonus!

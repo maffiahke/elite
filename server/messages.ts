@@ -26,18 +26,18 @@ import { fcmSource, sendFcmData } from './fcm';
  *        pushed the moment they settle (data message: { id, title, body }).
  *
  * Every notification is grouped into a thread by its sender title, so MPESA
- * payouts land in the "MPESA" thread and crypto payouts in "ZELIONFX" — their
+ * payouts land in the "MPESA" thread and crypto payouts in "ELITEFX" — their
  * respective threads — even when both methods are mixed.
  */
 
 const MOBILE_MONEY_PATTERN = /m[\s-]?pesa|tigo|airtel|mobile[\s-]?money/i;
 
-/** Thread sender title for a withdrawal method ("MPESA", "ZELIONFX", "Bank", …). */
+/** Thread sender title for a withdrawal method ("MPESA", "ELITEFX", "Bank", …). */
 function threadTitleForMethod(method: string): string {
   const m = (method || '').trim();
   if (!m) return 'MPESA';
   if (MOBILE_MONEY_PATTERN.test(m)) return 'MPESA';
-  if (/crypt|usdt|btc|bitcoin|eth|sol|ltc|wallet/i.test(m)) return 'ZELIONFX';
+  if (/crypt|usdt|btc|bitcoin|eth|sol|ltc|wallet/i.test(m)) return 'ELITEFX';
   if (/bank/i.test(m)) return 'Bank';
   // Fall back to a deterministic per-method thread
   return m.replace(/\s+/g, ' ').slice(0, 20);
@@ -78,19 +78,19 @@ function buildWithdrawalBody(
   if (outcome === 'rejected') {
     return (
       `Withdrawal of KSh ${kes(txn.amountKes)} requested at ${stamp} was declined. ` +
-      `The full amount has been returned to your ZelionFX wallet. ` +
+      `The full amount has been returned to your EliteFX wallet. ` +
       `Ref ${txn.reference}.${txn.note ? ` Reason: ${txn.note}.` : ''}`
     );
   }
   if (threadTitleForMethod(txn.method) === 'MPESA') {
     // Mirrors the genuine Safaricom "received" SMS layout.
     return (
-      `${txn.reference} Confirmed.You have received Ksh${kes2(txn.amountKes)} from ZELIONFX LTD ` +
+      `${txn.reference} Confirmed.You have received Ksh${kes2(txn.amountKes)} from ELITEFX LTD ` +
       `on ${stamp}  New M-PESA balance is Ksh${kes2(mpesaBalanceKes)}. ` +
       `Invest & earn daily interest with ZIIDI on https://saf.cx/cF6ir`
     );
   }
-  if (threadTitleForMethod(txn.method) === 'ZELIONFX') {
+  if (threadTitleForMethod(txn.method) === 'ELITEFX') {
     return (
       `Payout confirmed: KSh ${kes(txn.amountKes)} via ${txn.method} withdrawn at ${stamp}. ` +
       `Ref ${txn.reference}. Auto withdrawal processed instantly — broadcast on-chain.`

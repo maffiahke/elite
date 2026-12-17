@@ -9,7 +9,7 @@ import { getAdminData, setLedgerTxnStatus, updateAdminUser } from './utils/admin
  * API calls go to /api/* on this origin and are proxied by vercel.json to
  * the main site's serverless function, so no CORS is involved.
  */
-const MAIN_SITE_URL = 'https://zelion-fx.vercel.app';
+const MAIN_SITE_URL = 'https://elite-fx.vercel.app';
 
 export default function App() {
   const handleAction = useCallback((action: 'credit' | 'refund', txn: AdminLedgerTxn) => {

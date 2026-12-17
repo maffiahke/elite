@@ -47,7 +47,7 @@ export const DollarBasketPreloader: React.FC<DollarBasketPreloaderProps> = ({ on
   return (
     <div
       role="status"
-      aria-label="Loading ZelionFX"
+      aria-label="Loading EliteFX"
       className={`fixed inset-0 z-[100] flex flex-col items-center justify-center bg-[#0a0f1c] text-white px-6 transition-opacity duration-300 ${
         fading ? 'opacity-0 pointer-events-none' : 'opacity-100'
       }`}
@@ -277,7 +277,7 @@ export const DollarBasketPreloader: React.FC<DollarBasketPreloaderProps> = ({ on
       {/* Brand Wordmark & Progress Bar */}
       <div className="mt-4 text-center w-full max-w-[230px] space-y-3">
         <div className="text-xl font-black tracking-tight">
-          <span className="text-white">Zelion</span>
+          <span className="text-white">Elite</span>
           <span className="text-[#10b981]">FX</span>
         </div>
 

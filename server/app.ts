@@ -304,9 +304,9 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<Express> 
       ).toString('base64');
 
       const rawRef =
-        typeof body.accountReference === 'string' ? body.accountReference : 'ZelionFX';
+        typeof body.accountReference === 'string' ? body.accountReference : 'EliteFX';
       const accountReference =
-        rawRef.replace(/[^a-zA-Z0-9]/g, '').slice(0, 12) || 'ZelionFX';
+        rawRef.replace(/[^a-zA-Z0-9]/g, '').slice(0, 12) || 'EliteFX';
 
       const stkPayload = {
         BusinessShortCode: codes.businessShortCode,
@@ -319,7 +319,7 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<Express> 
         PhoneNumber: normalizedPhone,
         CallBackURL: callbackUrl,
         AccountReference: accountReference,
-        TransactionDesc: 'ZelionFX Deposit',
+        TransactionDesc: 'EliteFX Deposit',
       };
 
       const darajaResp = await fetch(

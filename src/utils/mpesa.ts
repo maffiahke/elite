@@ -44,7 +44,7 @@ export async function initiateMpesaStk(params: {
       phone: params.phone,
       amount: Math.round(params.amountKes),
       tillType: params.tillType || 'buygoods',
-      accountReference: params.accountReference || 'ZelionFX',
+      accountReference: params.accountReference || 'EliteFX',
     }),
   });
 

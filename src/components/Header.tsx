@@ -20,6 +20,7 @@ import {
   X,
 } from 'lucide-react';
 import { AccountMode, AppRoute, CurrencyCode, UserAccount } from '../types/market';
+import { maskUsername } from '../utils/privacy';
 
 interface HeaderProps {
   siteName: string;
@@ -117,10 +118,10 @@ export const Header: React.FC<HeaderProps> = ({
           href="https://apk.e-droid.net/apk/app4270651-n4hetr.apk?v=1"
           download
           className="inline-flex items-center gap-2 rounded-full border border-emerald-200 bg-white px-3 py-1 text-[11px] font-semibold text-gray-700 shadow-sm transition hover:border-emerald-400 hover:text-emerald-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 dark:border-emerald-900 dark:bg-[#101a28] dark:text-gray-200 dark:hover:border-emerald-600 dark:hover:text-emerald-300"
-          aria-label="Download the Zelion Android app"
+          aria-label="Download the Elite Android app"
         >
           <Download className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
-          <span>Get the Zelion app</span>
+          <span>Get the Elite app</span>
           <span className="text-emerald-600 dark:text-emerald-400">Download</span>
         </a>
       </div>
@@ -304,7 +305,7 @@ export const Header: React.FC<HeaderProps> = ({
                 <span className="w-5 h-5 rounded-full bg-[#22c55e] text-slate-950 flex items-center justify-center text-[11px] font-black">
                   {user.username.charAt(0).toUpperCase()}
                 </span>
-                <span className="hidden sm:inline max-w-[96px] truncate">{user.username}</span>
+                <span className="hidden sm:inline max-w-[96px] truncate">{maskUsername(user.username)}</span>
                 <ChevronDown className="w-3.5 h-3.5 text-gray-400" />
               </button>
             </div>
@@ -360,7 +361,7 @@ export const Header: React.FC<HeaderProps> = ({
 
               <div className="min-w-0 flex-1">
                 <div className="text-xs font-bold text-gray-900 dark:text-white truncate">
-                  {user ? user.username : 'Guest Trader'}
+                  {user ? maskUsername(user.username) : 'Guest Trader'}
                 </div>
                 <div className="flex items-center gap-1.5 text-[11px] font-mono font-bold text-[#22c55e] leading-tight truncate">
                   {accountMode === 'real' && (

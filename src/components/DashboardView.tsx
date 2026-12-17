@@ -31,6 +31,7 @@ import {
   UserAccount,
 } from '../types/market';
 import { isKenyanAccount } from '../utils/currency';
+import { maskAccountNumber, maskEmail, maskPhone, maskUsername } from '../utils/privacy';
 
 interface DashboardViewProps {
   route: AppRoute;
@@ -359,10 +360,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                       {user.username.charAt(0).toUpperCase()}
                     </div>
                     <div>
-                      <h1 className="text-lg sm:text-xl font-bold">{user.username}</h1>
+                      <h1 className="text-lg sm:text-xl font-bold">{maskUsername(user.username)}</h1>
                       <p className="text-xs text-gray-500 dark:text-gray-400">
-                        Joined {new Date(user.created_at).toLocaleDateString()} · {user.phone}
+                        Joined {new Date(user.created_at).toLocaleDateString()} · {maskPhone(user.phone)}
                       </p>
+                      <p className="text-xs text-gray-500 dark:text-gray-400 truncate">{maskEmail(user.email)}</p>
                     </div>
                   </div>
                   <span className="px-2.5 py-1 rounded-lg bg-emerald-50 dark:bg-[#142622] text-[#10b981] text-xs font-bold border border-[#10b981]/40">
@@ -404,6 +406,31 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               {/* Account & Bank Details */}
               <div className="rounded-2xl bg-white dark:bg-[#111827] border border-gray-200 dark:border-[#1f2937] p-4 sm:p-6 space-y-4">
                 <h2 className="text-base font-bold">Account &amp; Payout Details</h2>
+
+                {/* Saved details are privacy-masked; edit below to change them */}
+                <div className="grid grid-cols-2 gap-2 text-[11px]">
+                  {[
+                    { label: 'Username', value: maskUsername(user.username) },
+                    { label: 'Email', value: maskEmail(user.email) },
+                    { label: 'Phone', value: maskPhone(user.phone) },
+                    {
+                      label: 'Bank Account',
+                      value: user.bank_account
+                        ? `${user.bank_name ? `${user.bank_name} · ` : ''}${maskAccountNumber(user.bank_account)}`
+                        : 'Not added',
+                    },
+                  ].map((item) => (
+                    <div
+                      key={item.label}
+                      className="p-2.5 rounded-lg bg-gray-50 dark:bg-[#0a0f1c] border border-gray-200 dark:border-[#1f2937] min-w-0"
+                    >
+                      <div className="text-gray-500">{item.label}</div>
+                      <div className="font-mono font-bold truncate" title="Partially hidden for privacy">
+                        {item.value}
+                      </div>
+                    </div>
+                  ))}
+                </div>
 
                 <div className="grid sm:grid-cols-2 gap-3 text-sm">
                   <div>
@@ -585,7 +612,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     Paybill:{' '}
                     {depMethod === 'Tigo Pesa' ? settings.tigopesa_paybill : settings.airtel_paybill}
                   </div>
-                  <div className="text-gray-500">Account Ref: {user.phone}</div>
+                  <div className="text-gray-500">Account Ref: {maskPhone(user.phone)}</div>
                 </div>
               )}
 
@@ -694,7 +721,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                           phone: depPhone,
                           amountKes: amt,
                           tillType: 'buygoods',
-                          accountReference: user.username || 'ZelionFX',
+                          accountReference: user.username || 'EliteFX',
                         });
                         setDepMsg(`${initRes.customerMessage} Waiting for PIN confirmation…`);
                         const confirmed = await waitForMpesaStkConfirmation({
@@ -790,9 +817,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   </div>
                   <div className="font-mono font-bold">
                     {wdMethod === 'M-Pesa'
-                      ? user.phone
+                      ? maskPhone(user.phone)
                       : user.bank_name && user.bank_account
-                        ? `${user.bank_name} · ${user.bank_account}`
+                        ? `${user.bank_name} · ${maskAccountNumber(user.bank_account)}`
                         : 'Add bank details in Profile first'}
                   </div>
                 </div>
@@ -1245,7 +1272,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 <input
                   value={promoCode}
                   onChange={(e) => setPromoCode(e.target.value)}
-                  placeholder="Enter promo code (e.g. WELCOME50, ZELION100)"
+                  placeholder="Enter promo code (e.g. WELCOME50, ELITE100)"
                   className="flex-1 min-w-0 h-10 px-3 rounded-lg bg-gray-50 dark:bg-[#0a0f1c] border border-gray-300 dark:border-[#374151] text-sm uppercase font-mono"
                 />
                 <button

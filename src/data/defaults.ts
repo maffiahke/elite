@@ -7,7 +7,7 @@ import {
 } from '../types/market';
 
 export const PUBLIC_SETTINGS: PublicSettings = {
-  site_name: 'ZelionFX',
+  site_name: 'EliteFX',
   conversion_rate: 129,
   default_currency: 'KES',
   // USD base limits (admin-configurable); KES values are derived via conversion_rate
@@ -58,7 +58,7 @@ export const PUBLIC_SETTINGS: PublicSettings = {
   sell_button_label: 'SELL',
   promo_codes: [
     { code: 'WELCOME50', amount_kes: 500, active: true },
-    { code: 'ZELION100', amount_kes: 1000, active: true },
+    { code: 'ELITE100', amount_kes: 1000, active: true },
     { code: 'MARKETPRO100', amount_kes: 1000, active: true },
     { code: 'BONUS200', amount_kes: 2000, active: true },
   ],
@@ -666,7 +666,7 @@ export const DEFAULT_PAIRS: TradingPair[] = [
 ];
 
 export const NEWS_HEADLINES: string[] = [
-  'Welcome to ZelionFX — Trade smarter, earn faster',
+  'Welcome to EliteFX — Trade smarter, earn faster',
   'Markets are live 24/7 — Start trading now',
   'Deposit via M-Pesa instantly and start earning',
 ];
@@ -804,7 +804,7 @@ export const INITIAL_TOURNAMENTS: Tournament[] = [
   {
     id: 'tour-weekend-cup',
     name: 'East Africa Weekend Cup',
-    description: 'High-stakes weekend challenge open to all registered ZelionFX traders.',
+    description: 'High-stakes weekend challenge open to all registered EliteFX traders.',
     status: 'upcoming',
     prize_fund: 150000,
     starting_balance: 2500,

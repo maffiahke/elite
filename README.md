@@ -70,12 +70,12 @@ The admin console is **not** part of the public site bundle — it lives in
 [`admin/`](admin) and deploys as its own Vercel project:
 
 ```bash
-# In the Vercel dashboard: Add New… → Project → import maffiahke/zelion
+# In the Vercel dashboard: Add New… → Project → import maffiahke/elite
 #   Root Directory: admin
 #   (framework + build settings are read from admin/vercel.json)
 ```
 
-The admin project proxies `/api/*` to the main site (`zelion-fx.vercel.app` —
+The admin project proxies `/api/*` to the main site (`elite-fx.vercel.app` —
 edit the URL in `admin/vercel.json` if your domain differs), so no CORS setup
 is needed. Only the `admin/` folder's build is deployed there; the trading
 site bundle contains zero admin code. Optionally protect it further with

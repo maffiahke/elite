@@ -178,7 +178,7 @@ export const DepositModal: React.FC<DepositModalProps> = ({
           phone,
           amountKes,
           tillType: 'buygoods',
-          accountReference: user.username || 'ZelionFX',
+          accountReference: user.username || 'EliteFX',
         });
         setCheckoutId(initRes.checkoutRequestId);
         setCustomerMessage(initRes.customerMessage);

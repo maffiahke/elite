@@ -14,11 +14,11 @@ async function main() {
 
   const port = Number(process.env.PORT) || 3000;
   app.listen(port, '0.0.0.0', () => {
-    console.log(`ZelionFX server running on http://0.0.0.0:${port}`);
+    console.log(`EliteFX server running on http://0.0.0.0:${port}`);
   });
 }
 
 main().catch((err) => {
-  console.error('Failed to start ZelionFX server:', err instanceof Error ? err.message : err);
+  console.error('Failed to start EliteFX server:', err instanceof Error ? err.message : err);
   process.exit(1);
 });

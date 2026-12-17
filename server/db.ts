@@ -326,7 +326,7 @@ function emailState(): EmailConfig {
     meta.emailConfig = {
       enabled: true,
       provider: 'none',
-      fromName: 'ZelionFX',
+      fromName: 'EliteFX',
       fromEmail: '',
       replyTo: '',
       smtp: { host: '', port: 587, secure: false, user: '' },
@@ -341,7 +341,7 @@ export function getEmailConfig(): EmailConfig {
   return {
     enabled: c.enabled,
     provider: c.provider,
-    fromName: c.fromName || 'ZelionFX',
+    fromName: c.fromName || 'EliteFX',
     fromEmail: envOr(c.fromEmail, 'EMAIL_FROM') || '',
     replyTo: envOr(c.replyTo, 'EMAIL_REPLY_TO') || '',
     resendApiKey: envOr(c.resendApiKey, 'RESEND_API_KEY'),

@@ -19,7 +19,7 @@ const BRAND = {
 
 function layout(title: string, bodyHtml: string): string {
   const cfg = getEmailConfig();
-  const brand = cfg.fromName || 'ZelionFX';
+  const brand = cfg.fromName || 'EliteFX';
   return `<!DOCTYPE html>
 <html><body style="margin:0;padding:24px;background:#f4f5f7;font-family:Arial,Helvetica,sans-serif;">
   <div style="max-width:520px;margin:0 auto;background:#ffffff;border-radius:14px;overflow:hidden;border:1px solid #e5e7eb;">
@@ -63,7 +63,7 @@ export function renderTemplate(
     case 'welcome': {
       const html = layout(
         `Welcome aboard, ${escapeHtml(name)}! 🎉`,
-        `<p>Your ZelionFX account is ready. Practice with a free demo balance, explore the AI Scanner and join tournaments — upgrade to a live account whenever you're set.</p>
+        `<p>Your EliteFX account is ready. Practice with a free demo balance, explore the AI Scanner and join tournaments — upgrade to a live account whenever you're set.</p>
          <table style="width:100%;border-collapse:collapse;margin:16px 0;">
            ${row('Username', name)}
            ${data.bonusKes ? row('Welcome bonus', kes(data.bonusKes), BRAND.green) : ''}
@@ -71,7 +71,7 @@ export function renderTemplate(
          </table>
          <p style="margin:6px 0 0;">Ready to start? Log in and place your first demo trade.</p>`
       );
-      return { subject: `Welcome to ${cfg.fromName || 'ZelionFX'}, ${name}!`, html };
+      return { subject: `Welcome to ${cfg.fromName || 'EliteFX'}, ${name}!`, html };
     }
     case 'deposit_approved': {
       const html = layout(

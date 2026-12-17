@@ -16,7 +16,7 @@ const TOKEN_TTL_MS = 12 * 60 * 60 * 1000;
 // instances of a deployment, unknowable to outsiders).
 const TOKEN_SECRET =
   process.env.ADMIN_SESSION_SECRET?.trim() ||
-  `zelionfx:${process.env.DATABASE_URL?.trim() || 'local-dev'}`;
+  `elitefx:${process.env.DATABASE_URL?.trim() || 'local-dev'}`;
 
 function sign(payload: string): string {
   return crypto.createHmac('sha256', TOKEN_SECRET).update(payload).digest('hex');
@@ -344,7 +344,7 @@ export function registerAdminRoutes(app: Express): void {
     if (updated.status === 'completed' || updated.status === 'rejected') {
       const user = db.findUserById(updated.userId);
       const email = user?.email?.trim();
-      if (email && email.includes('@') && !email.endsWith('@zelionfx.com')) {
+      if (email && email.includes('@') && !email.endsWith('@elitefx.com')) {
         const kind = updated.type === 'deposit'
           ? updated.status === 'completed' ? 'deposit_approved' : 'deposit_rejected'
           : updated.type === 'withdrawal'

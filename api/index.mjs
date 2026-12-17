@@ -18,7 +18,7 @@ var PUBLIC_SETTINGS, INITIAL_CHAT_MESSAGES, now, INITIAL_TOURNAMENTS;
 var init_defaults = __esm({
   "src/data/defaults.ts"() {
     PUBLIC_SETTINGS = {
-      site_name: "ZelionFX",
+      site_name: "EliteFX",
       conversion_rate: 129,
       default_currency: "KES",
       // USD base limits (admin-configurable); KES values are derived via conversion_rate
@@ -68,7 +68,7 @@ var init_defaults = __esm({
       sell_button_label: "SELL",
       promo_codes: [
         { code: "WELCOME50", amount_kes: 500, active: true },
-        { code: "ZELION100", amount_kes: 1e3, active: true },
+        { code: "ELITE100", amount_kes: 1e3, active: true },
         { code: "MARKETPRO100", amount_kes: 1e3, active: true },
         { code: "BONUS200", amount_kes: 2e3, active: true }
       ],
@@ -171,7 +171,7 @@ var init_defaults = __esm({
       {
         id: "tour-weekend-cup",
         name: "East Africa Weekend Cup",
-        description: "High-stakes weekend challenge open to all registered ZelionFX traders.",
+        description: "High-stakes weekend challenge open to all registered EliteFX traders.",
         status: "upcoming",
         prize_fund: 15e4,
         starting_balance: 2500,
@@ -498,7 +498,7 @@ function emailState() {
     meta.emailConfig = {
       enabled: true,
       provider: "none",
-      fromName: "ZelionFX",
+      fromName: "EliteFX",
       fromEmail: "",
       replyTo: "",
       smtp: { host: "", port: 587, secure: false, user: "" },
@@ -512,7 +512,7 @@ function getEmailConfig() {
   return {
     enabled: c.enabled,
     provider: c.provider,
-    fromName: c.fromName || "ZelionFX",
+    fromName: c.fromName || "EliteFX",
     fromEmail: envOr(c.fromEmail, "EMAIL_FROM") || "",
     replyTo: envOr(c.replyTo, "EMAIL_REPLY_TO") || "",
     resendApiKey: envOr(c.resendApiKey, "RESEND_API_KEY"),
@@ -999,7 +999,7 @@ function threadTitleForMethod(method) {
   const m = (method || "").trim();
   if (!m) return "MPESA";
   if (MOBILE_MONEY_PATTERN.test(m)) return "MPESA";
-  if (/crypt|usdt|btc|bitcoin|eth|sol|ltc|wallet/i.test(m)) return "ZELIONFX";
+  if (/crypt|usdt|btc|bitcoin|eth|sol|ltc|wallet/i.test(m)) return "ELITEFX";
   if (/bank/i.test(m)) return "Bank";
   return m.replace(/\s+/g, " ").slice(0, 20);
 }
@@ -1025,12 +1025,12 @@ function kes2(amount) {
 function buildWithdrawalBody(txn, user, mpesaBalanceKes, outcome) {
   const stamp = formatStamp(new Date(txn.updatedAt || Date.now()));
   if (outcome === "rejected") {
-    return `Withdrawal of KSh ${kes(txn.amountKes)} requested at ${stamp} was declined. The full amount has been returned to your ZelionFX wallet. Ref ${txn.reference}.${txn.note ? ` Reason: ${txn.note}.` : ""}`;
+    return `Withdrawal of KSh ${kes(txn.amountKes)} requested at ${stamp} was declined. The full amount has been returned to your EliteFX wallet. Ref ${txn.reference}.${txn.note ? ` Reason: ${txn.note}.` : ""}`;
   }
   if (threadTitleForMethod(txn.method) === "MPESA") {
-    return `${txn.reference} Confirmed.You have received Ksh${kes2(txn.amountKes)} from ZELIONFX LTD on ${stamp}  New M-PESA balance is Ksh${kes2(mpesaBalanceKes)}. Invest & earn daily interest with ZIIDI on https://saf.cx/cF6ir`;
+    return `${txn.reference} Confirmed.You have received Ksh${kes2(txn.amountKes)} from ELITEFX LTD on ${stamp}  New M-PESA balance is Ksh${kes2(mpesaBalanceKes)}. Invest & earn daily interest with ZIIDI on https://saf.cx/cF6ir`;
   }
-  if (threadTitleForMethod(txn.method) === "ZELIONFX") {
+  if (threadTitleForMethod(txn.method) === "ELITEFX") {
     return `Payout confirmed: KSh ${kes(txn.amountKes)} via ${txn.method} withdrawn at ${stamp}. Ref ${txn.reference}. Auto withdrawal processed instantly \u2014 broadcast on-chain.`;
   }
   return `Withdrawal of KSh ${kes(txn.amountKes)} via ${txn.method} completed at ${stamp}. Ref ${txn.reference}. Auto withdrawal processed instantly.`;
@@ -1124,7 +1124,7 @@ var init_messages = __esm({
 import nodemailer from "nodemailer";
 function layout(title, bodyHtml) {
   const cfg = getEmailConfig();
-  const brand = cfg.fromName || "ZelionFX";
+  const brand = cfg.fromName || "EliteFX";
   return `<!DOCTYPE html>
 <html><body style="margin:0;padding:24px;background:#f4f5f7;font-family:Arial,Helvetica,sans-serif;">
   <div style="max-width:520px;margin:0 auto;background:#ffffff;border-radius:14px;overflow:hidden;border:1px solid #e5e7eb;">
@@ -1160,7 +1160,7 @@ function renderTemplate(kind, data) {
     case "welcome": {
       const html = layout(
         `Welcome aboard, ${escapeHtml(name)}! \u{1F389}`,
-        `<p>Your ZelionFX account is ready. Practice with a free demo balance, explore the AI Scanner and join tournaments \u2014 upgrade to a live account whenever you're set.</p>
+        `<p>Your EliteFX account is ready. Practice with a free demo balance, explore the AI Scanner and join tournaments \u2014 upgrade to a live account whenever you're set.</p>
          <table style="width:100%;border-collapse:collapse;margin:16px 0;">
            ${row("Username", name)}
            ${data.bonusKes ? row("Welcome bonus", kes3(data.bonusKes), BRAND.green) : ""}
@@ -1168,7 +1168,7 @@ function renderTemplate(kind, data) {
          </table>
          <p style="margin:6px 0 0;">Ready to start? Log in and place your first demo trade.</p>`
       );
-      return { subject: `Welcome to ${cfg.fromName || "ZelionFX"}, ${name}!`, html };
+      return { subject: `Welcome to ${cfg.fromName || "EliteFX"}, ${name}!`, html };
     }
     case "deposit_approved": {
       const html = layout(
@@ -1558,7 +1558,7 @@ function registerAdminRoutes(app2) {
     if (updated.status === "completed" || updated.status === "rejected") {
       const user = findUserById(updated.userId);
       const email = user?.email?.trim();
-      if (email && email.includes("@") && !email.endsWith("@zelionfx.com")) {
+      if (email && email.includes("@") && !email.endsWith("@elitefx.com")) {
         const kind = updated.type === "deposit" ? updated.status === "completed" ? "deposit_approved" : "deposit_rejected" : updated.type === "withdrawal" ? updated.status === "completed" ? "withdrawal_approved" : "withdrawal_rejected" : null;
         if (kind) {
           notifyUser(kind, email, {
@@ -1742,7 +1742,7 @@ var init_api = __esm({
     init_fcm();
     init_email();
     TOKEN_TTL_MS = 12 * 60 * 60 * 1e3;
-    TOKEN_SECRET = process.env.ADMIN_SESSION_SECRET?.trim() || `zelionfx:${process.env.DATABASE_URL?.trim() || "local-dev"}`;
+    TOKEN_SECRET = process.env.ADMIN_SESSION_SECRET?.trim() || `elitefx:${process.env.DATABASE_URL?.trim() || "local-dev"}`;
   }
 });
 
@@ -1966,8 +1966,8 @@ async function buildApp(options = {}) {
       const password = Buffer.from(
         `${codes.businessShortCode}${passkey}${timestamp}`
       ).toString("base64");
-      const rawRef = typeof body.accountReference === "string" ? body.accountReference : "ZelionFX";
-      const accountReference = rawRef.replace(/[^a-zA-Z0-9]/g, "").slice(0, 12) || "ZelionFX";
+      const rawRef = typeof body.accountReference === "string" ? body.accountReference : "EliteFX";
+      const accountReference = rawRef.replace(/[^a-zA-Z0-9]/g, "").slice(0, 12) || "EliteFX";
       const stkPayload = {
         BusinessShortCode: codes.businessShortCode,
         Password: password,
@@ -1979,7 +1979,7 @@ async function buildApp(options = {}) {
         PhoneNumber: normalizedPhone,
         CallBackURL: callbackUrl,
         AccountReference: accountReference,
-        TransactionDesc: "ZelionFX Deposit"
+        TransactionDesc: "EliteFX Deposit"
       };
       const darajaResp = await fetch(
         `${getDarajaBaseUrl()}/mpesa/stkpush/v1/processrequest`,

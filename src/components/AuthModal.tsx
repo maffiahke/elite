@@ -154,7 +154,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     const loggedIn: UserAccount = {
       id: `usr-${cleanPhone.slice(-4)}`,
       username: username.trim() || `Trader_${cleanPhone.slice(-4)}`,
-      email: email.trim() || `trader${cleanPhone.slice(-4)}@zelionfx.com`,
+      email: email.trim() || `trader${cleanPhone.slice(-4)}@elitefx.com`,
       phone: cleanPhone,
       balance_kes: 2500,
       bonus_balance_kes: 1250,
