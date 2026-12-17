@@ -178,13 +178,15 @@ const TextField: React.FC<{
   value: string;
   onChange: (v: string) => void;
   hint?: string;
-}> = ({ label, value, onChange, hint }) => (
+  placeholder?: string;
+}> = ({ label, value, onChange, hint, placeholder }) => (
   <label className="block">
     <span className="text-[11px] font-bold text-slate-300 uppercase tracking-wider">{label}</span>
     <input
       value={value}
       onChange={(e) => onChange(e.target.value)}
-      className="mt-1 w-full h-10 px-3 rounded-lg bg-[#0a0f1c] border border-slate-700 text-sm text-white focus:outline-none focus:border-[#10b981]"
+      placeholder={placeholder}
+      className="mt-1 w-full h-10 px-3 rounded-lg bg-[#0a0f1c] border border-slate-700 text-sm text-white placeholder:text-slate-600 focus:outline-none focus:border-[#10b981]"
     />
     {hint && <span className="block mt-1 text-[10px] text-slate-500">{hint}</span>}
   </label>
@@ -1420,14 +1422,15 @@ const SecretField: React.FC<{
   masked: string | null;
   value: string;
   onChange: (v: string) => void;
-}> = ({ label, masked, value, onChange }) => (
+  placeholder?: string;
+}> = ({ label, masked, value, onChange, placeholder }) => (
   <label className="block">
     <span className="text-[11px] font-bold text-slate-300 uppercase tracking-wider">{label}</span>
     <input
       type="password"
       value={value}
       onChange={(e) => onChange(e.target.value)}
-      placeholder={masked ? `Configured (${masked}) — leave blank to keep` : 'Not set'}
+      placeholder={masked ? `Configured (${masked}) — leave blank to keep` : placeholder || 'Not set'}
       autoComplete="off"
       className="mt-1 w-full h-10 px-3 rounded-lg bg-[#0a0f1c] border border-slate-700 text-sm font-mono text-white placeholder:text-slate-600 focus:outline-none focus:border-[#10b981]"
     />
@@ -1587,6 +1590,13 @@ const PaymentCredsSection: React.FC = () => {
     callbackUrl: '',
   });
   const [np, setNp] = useState({ apiKey: '', baseUrl: '', ipnCallbackUrl: '' });
+  const [sh, setSh] = useState({
+    accountId: '',
+    secretKey: '',
+    webhookSecret: '',
+    callbackUrl: '',
+  });
+  const [provider, setProvider] = useState<'auto' | 'daraja' | 'stackhero'>('auto');
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [saving, setSaving] = useState(false);
 
@@ -1610,6 +1620,12 @@ const PaymentCredsSection: React.FC = () => {
           baseUrl: s.nowpayments.baseUrl,
           ipnCallbackUrl: s.nowpayments.ipnCallbackUrl,
         }));
+        setSh((p) => ({
+          ...p,
+          accountId: s.stackhero.accountId,
+          callbackUrl: s.stackhero.callbackUrl,
+        }));
+        setProvider(s.stkProvider || 'auto');
       }
     });
   }, []);
@@ -1642,6 +1658,80 @@ const PaymentCredsSection: React.FC = () => {
       </p>
 
       <div className="rounded-lg border border-slate-800 p-4 space-y-3">
+        <div className="flex items-center justify-between">
+          <span className="text-sm font-bold">Active STK Push provider</span>
+          <StatusBadge
+            status={
+              provider === 'daraja'
+                ? status.daraja.configured
+                  ? 'active'
+                  : 'pending'
+                : provider === 'stackhero'
+                  ? status.stackhero.configured
+                    ? 'active'
+                    : 'pending'
+                  : status.daraja.configured || status.stackhero.configured
+                    ? 'active'
+                    : 'pending'
+            }
+          />
+        </div>
+        <select
+          value={provider}
+          onChange={(e) => setProvider(e.target.value as 'auto' | 'daraja' | 'stackhero')}
+          className="w-full h-10 px-3 rounded-lg bg-[#0a0f1c] border border-slate-700 text-sm text-white focus:outline-none focus:border-[#10b981]"
+        >
+          <option value="auto">Auto — prefer StackHero when configured</option>
+          <option value="daraja">Safaricom Daraja only</option>
+          <option value="stackhero">StackHero only</option>
+        </select>
+        <p className="text-[11px] text-slate-500">
+          Deposits always run through the same MPESA STK flow on the frontend — this only switches
+          which gateway sends the push and receives the confirmation.
+        </p>
+      </div>
+
+      <div className="rounded-lg border border-slate-800 p-4 space-y-3 mt-4">
+        <div className="flex items-center justify-between">
+          <span className="text-sm font-bold">StackHero (M-Pesa STK Push)</span>
+          <StatusBadge status={status.stackhero.configured ? 'active' : 'pending'} />
+        </div>
+        <p className="text-[11px] text-slate-500">
+          Credentials of a linked till/paybill/bank from the StackHero merchant portal
+          (stackhero.co.ke → Linked accounts).
+        </p>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <TextField
+            label="Account ID"
+            placeholder="SHKJZ4D3TJZS8"
+            value={sh.accountId}
+            onChange={(v) => setSh({ ...sh, accountId: v })}
+          />
+          <SecretField
+            label="Secret key"
+            placeholder="sk_…"
+            masked={status.stackhero.secretKey}
+            value={sh.secretKey}
+            onChange={(v) => setSh({ ...sh, secretKey: v })}
+          />
+          <SecretField
+            label="Webhook signing secret"
+            placeholder="whsec_…"
+            masked={status.stackhero.webhookSecret}
+            value={sh.webhookSecret}
+            onChange={(v) => setSh({ ...sh, webhookSecret: v })}
+          />
+          <TextField
+            label="Webhook URL override (https)"
+            placeholder="https://your-domain.com/api/stackhero-callback"
+            value={sh.callbackUrl}
+            onChange={(v) => setSh({ ...sh, callbackUrl: v })}
+            hint="Leave blank to auto-derive https://<app>/api/stackhero-callback"
+          />
+        </div>
+      </div>
+
+      <div className="rounded-lg border border-slate-800 p-4 space-y-3 mt-4">
         <div className="flex items-center justify-between">
           <span className="text-sm font-bold">M-Pesa · Safaricom Daraja (STK Push)</span>
           <StatusBadge status={status.daraja.configured ? 'active' : 'pending'} />
@@ -1738,6 +1828,7 @@ const PaymentCredsSection: React.FC = () => {
         onClick={async () => {
           setSaving(true);
           const next = await savePaymentCreds({
+            stkProvider: provider,
             daraja: {
               env: mp.env,
               ...(mp.consumerKey.trim() ? { consumerKey: mp.consumerKey.trim() } : {}),
@@ -1746,6 +1837,12 @@ const PaymentCredsSection: React.FC = () => {
               shortcodePaybill: mp.shortcodePaybill.trim(),
               shortcodeBuygoods: mp.shortcodeBuygoods.trim(),
               callbackUrl: mp.callbackUrl.trim(),
+            },
+            stackhero: {
+              ...(sh.accountId.trim() ? { accountId: sh.accountId.trim() } : {}),
+              ...(sh.secretKey.trim() ? { secretKey: sh.secretKey.trim() } : {}),
+              ...(sh.webhookSecret.trim() ? { webhookSecret: sh.webhookSecret.trim() } : {}),
+              callbackUrl: sh.callbackUrl.trim(),
             },
             nowpayments: {
               ...(np.apiKey.trim() ? { apiKey: np.apiKey.trim() } : {}),
@@ -1758,6 +1855,7 @@ const PaymentCredsSection: React.FC = () => {
             setStatus(next);
             setMp((p) => ({ ...p, consumerKey: '', consumerSecret: '', passkey: '' }));
             setNp((p) => ({ ...p, apiKey: '' }));
+            setSh((p) => ({ ...p, secretKey: '', webhookSecret: '' }));
             setMsg({ ok: true, text: 'Credentials saved — live immediately on the payment server.' });
           } else {
             setMsg({ ok: false, text: 'Save failed — is the server reachable?' });

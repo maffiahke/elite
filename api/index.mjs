@@ -430,7 +430,8 @@ async function saveAdminCreds(creds) {
 }
 function credsState() {
   const meta = state;
-  if (!meta.paymentCreds) meta.paymentCreds = { daraja: {}, nowpayments: {} };
+  if (!meta.paymentCreds)
+    meta.paymentCreds = { daraja: {}, stackhero: {}, nowpayments: {} };
   return meta.paymentCreds;
 }
 function envOr(value, envKey) {
@@ -451,17 +452,26 @@ function getPaymentCreds() {
       shortcodeBuygoods: c.daraja.shortcodeBuygoods?.trim() || void 0,
       callbackUrl: c.daraja.callbackUrl?.trim() || void 0
     },
+    stackhero: {
+      accountId: c.stackhero.accountId?.trim() || void 0,
+      secretKey: c.stackhero.secretKey?.trim() || void 0,
+      webhookSecret: c.stackhero.webhookSecret?.trim() || void 0,
+      callbackUrl: c.stackhero.callbackUrl?.trim() || void 0
+    },
     nowpayments: {
       apiKey: c.nowpayments.apiKey?.trim() || void 0,
       baseUrl: c.nowpayments.baseUrl?.trim() || "https://api.nowpayments.io/v1",
       ipnCallbackUrl: c.nowpayments.ipnCallbackUrl?.trim() || void 0
-    }
+    },
+    stkProvider: c.stkProvider === "daraja" || c.stkProvider === "stackhero" ? c.stkProvider : "auto"
   };
 }
 async function savePaymentCreds(patch) {
   const c = credsState();
   c.daraja = { ...c.daraja, ...patch.daraja };
+  c.stackhero = { ...c.stackhero, ...patch.stackhero };
   c.nowpayments = { ...c.nowpayments, ...patch.nowpayments };
+  if (patch.stkProvider) c.stkProvider = patch.stkProvider;
   const blob = JSON.stringify(c);
   await db()`INSERT INTO zfx_meta (k, v) VALUES ('payment_creds', ${blob}::jsonb) ON CONFLICT (k) DO UPDATE SET v = ${blob}::jsonb`;
   return c;
@@ -484,6 +494,15 @@ function getPaymentCredsStatus() {
       shortcodeBuygoods: c.daraja.shortcodeBuygoods || "",
       callbackUrl: c.daraja.callbackUrl || ""
     },
+    stackhero: {
+      configured: Boolean(c.stackhero.accountId && c.stackhero.secretKey),
+      accountId: c.stackhero.accountId || "",
+      secretKey: maskSecret(c.stackhero.secretKey),
+      webhookSecret: maskSecret(c.stackhero.webhookSecret),
+      callbackUrl: c.stackhero.callbackUrl || "",
+      webhookConfigured: Boolean(c.stackhero.webhookSecret)
+    },
+    stkProvider: c.stkProvider || "auto",
     nowpayments: {
       configured: Boolean(c.nowpayments.apiKey),
       apiKey: maskSecret(c.nowpayments.apiKey),
@@ -1768,6 +1787,7 @@ import express2 from "express";
 // server/app.ts
 init_db();
 import "dotenv/config";
+import crypto3 from "crypto";
 import express from "express";
 import fs2 from "fs";
 import path from "path";
@@ -1775,6 +1795,20 @@ import { fileURLToPath } from "url";
 var __filename = fileURLToPath(import.meta.url);
 var __dirname = path.dirname(__filename);
 var cachedToken2 = null;
+var STACKHERO_BASE_URL = "https://stackhero.co.ke";
+function getStackHeroCreds() {
+  return getPaymentCreds().stackhero;
+}
+function isStackHeroConfigured() {
+  const sh = getStackHeroCreds();
+  return Boolean(sh.accountId?.trim() && sh.secretKey?.trim());
+}
+function resolveStkProvider() {
+  const pref = getPaymentCreds().stkProvider || "auto";
+  if (pref === "stackhero") return "stackhero";
+  if (pref === "daraja") return "daraja";
+  return isStackHeroConfigured() ? "stackhero" : "daraja";
+}
 function darajaCredsKey() {
   const d = getPaymentCreds().daraja;
   return `${getDarajaEnv()}:${d.consumerKey?.trim() || ""}`;
@@ -1805,7 +1839,17 @@ function getNairobiTimestamp() {
   return String(eat.getUTCFullYear()) + pad(eat.getUTCMonth() + 1) + pad(eat.getUTCDate()) + pad(eat.getUTCHours()) + pad(eat.getUTCMinutes()) + pad(eat.getUTCSeconds());
 }
 function resolveCallbackUrl(req) {
-  const configured = getPaymentCreds().daraja.callbackUrl?.trim();
+  return resolveGatewayCallbackUrl(req, "/api/mpesa-callback", getPaymentCreds().daraja.callbackUrl);
+}
+function resolveStackHeroCallbackUrl(req) {
+  return resolveGatewayCallbackUrl(
+    req,
+    "/api/stackhero-callback",
+    getStackHeroCreds().callbackUrl
+  );
+}
+function resolveGatewayCallbackUrl(req, callbackPath, configuredUrl) {
+  const configured = configuredUrl?.trim();
   if (configured) {
     try {
       const parsed = new URL(configured);
@@ -1821,7 +1865,7 @@ function resolveCallbackUrl(req) {
     try {
       const base = new URL(appUrl);
       if (base.protocol === "https:" || base.protocol === "http:") {
-        return new URL("/api/mpesa-callback", base).toString();
+        return new URL(callbackPath, base).toString();
       }
     } catch {
     }
@@ -1830,7 +1874,7 @@ function resolveCallbackUrl(req) {
   const proto = req.get("x-forwarded-proto") === "http" ? "http" : "https";
   if (rawHost && /^[a-zA-Z0-9.-]+(:\d{1,5})?$/.test(rawHost)) {
     try {
-      const derived = new URL(`${proto}://${rawHost}/api/mpesa-callback`);
+      const derived = new URL(`${proto}://${rawHost}${callbackPath}`);
       return derived.toString();
     } catch {
       return null;
@@ -1882,6 +1926,43 @@ async function getDarajaAccessToken() {
   };
   return data.access_token;
 }
+async function queryStackHeroStkStatus(session) {
+  const sh = getStackHeroCreds();
+  if (!sh.accountId?.trim() || !sh.secretKey?.trim()) return;
+  const resp = await fetch(`${STACKHERO_BASE_URL}/v1/tstatus`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      account_id: sh.accountId.trim(),
+      secret_key: sh.secretKey.trim(),
+      transaction_request_id: session.checkoutRequestId
+    })
+  });
+  const data = await resp.json().catch(() => ({}));
+  const st = data.data?.status;
+  if (!st || st === "pending") return;
+  if (st === "success") {
+    const paidAmount = Number(data.data?.amount);
+    if (Number.isFinite(paidAmount) && paidAmount < session.amountKes) {
+      session.status = "failed";
+      session.resultDesc = "Paid amount mismatch";
+      return;
+    }
+    session.status = "completed";
+    session.resultCode = 0;
+    session.resultDesc = data.data?.result_desc || "Confirmed via M-Pesa";
+    if (data.data?.mpesa_receipt) {
+      session.mpesaReceiptNumber = String(data.data.mpesa_receipt);
+    }
+    if (data.data?.transaction_date) {
+      session.transactionDate = String(data.data.transaction_date);
+    }
+  } else {
+    session.status = "failed";
+    session.resultCode = st;
+    session.resultDesc = data.data?.result_desc || (st === "cancelled" ? "Transaction cancelled by user" : st === "timeout" ? "Transaction timed out" : "Transaction cancelled or failed");
+  }
+}
 async function queryDarajaStkStatus(session) {
   const passkey = getPaymentCreds().daraja.passkey?.trim();
   const codes = resolveShortcodes();
@@ -1924,7 +2005,14 @@ async function queryDarajaStkStatus(session) {
 async function buildApp(options = {}) {
   const app2 = express();
   app2.set("trust proxy", 1);
-  app2.use(express.json({ limit: "300kb" }));
+  app2.use(
+    express.json({
+      limit: "300kb",
+      verify: (req, _res, buf) => {
+        req.rawBody = buf;
+      }
+    })
+  );
   const { initDb: initDb2, initStkSessions: initStkSessions2, initFeedStore: initFeedStore2 } = await Promise.resolve().then(() => (init_db(), db_exports));
   const { registerAdminRoutes: registerAdminRoutes2 } = await Promise.resolve().then(() => (init_api(), api_exports));
   const { registerMessagesRoutes: registerMessagesRoutes2 } = await Promise.resolve().then(() => (init_messages(), messages_exports));
@@ -1939,9 +2027,11 @@ async function buildApp(options = {}) {
       creds.consumerKey?.trim() && creds.consumerSecret?.trim() && creds.passkey?.trim()
     );
     const supportsBuygoods = Boolean(creds.shortcodeBuygoods?.trim());
+    const provider = resolveStkProvider();
     res.json({
-      configured: configured && supportsBuygoods,
+      configured: provider === "stackhero" ? isStackHeroConfigured() : configured && supportsBuygoods,
       env: getDarajaEnv(),
+      provider,
       supportsPaybill: false,
       supportsBuygoods
     });
@@ -1957,13 +2047,76 @@ async function buildApp(options = {}) {
         return;
       }
       const parsedAmount = Math.round(Number(body.amount));
-      if (!Number.isFinite(parsedAmount) || parsedAmount < 1 || parsedAmount > 15e4) {
+      if (!Number.isFinite(parsedAmount) || parsedAmount < 1) {
         res.status(400).json({
-          error: "Amount must be between KSh 1 and KSh 150,000."
+          error: "Amount must be at least KSh 1."
+        });
+        return;
+      }
+      const provider = resolveStkProvider();
+      const maxAmount = provider === "stackhero" ? 25e4 : 15e4;
+      if (parsedAmount > maxAmount) {
+        res.status(400).json({
+          error: `Amount must be between KSh 1 and KSh ${maxAmount.toLocaleString()}.`
         });
         return;
       }
       const tillType = "buygoods";
+      if (provider === "stackhero") {
+        const sh = getStackHeroCreds();
+        const accountId = sh.accountId?.trim();
+        const secretKey = sh.secretKey?.trim();
+        if (!accountId || !secretKey) {
+          res.status(503).json({
+            missingCredentials: true,
+            error: "StackHero deposits are not configured yet. An admin must set the StackHero account ID and secret key in Admin \u2192 Payment Methods."
+          });
+          return;
+        }
+        const callbackUrl2 = resolveStackHeroCallbackUrl(req);
+        const rawRef2 = typeof body.accountReference === "string" ? body.accountReference : "EliteFX";
+        const reference = rawRef2.replace(/[^a-zA-Z0-9]/g, "").slice(0, 12) || "EliteFX";
+        const shResp = await fetch(`${STACKHERO_BASE_URL}/v1/stkpush`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            account_id: accountId,
+            secret_key: secretKey,
+            phone: normalizedPhone,
+            amount: parsedAmount,
+            reference,
+            description: "EliteFX Deposit",
+            ...callbackUrl2 ? { callback_url: callbackUrl2 } : {}
+          })
+        });
+        const shData = await shResp.json().catch(() => ({}));
+        if (!shResp.ok || !shData.success || !shData.data?.transaction_request_id) {
+          res.status(shResp.status === 401 || shResp.status === 403 ? 400 : 502).json({
+            error: shData.error?.message || (shData.error?.details ? Object.values(shData.error.details)[0] : void 0) || "Failed to initiate M-Pesa STK Push via StackHero."
+          });
+          return;
+        }
+        const session2 = {
+          checkoutRequestId: shData.data.transaction_request_id,
+          merchantRequestId: "",
+          phone: normalizedPhone,
+          amountKes: parsedAmount,
+          tillType,
+          status: "pending",
+          provider: "stackhero",
+          createdAt: Date.now(),
+          lastQueriedAt: Date.now()
+        };
+        await putStkSession(session2);
+        res.json({
+          checkoutRequestId: session2.checkoutRequestId,
+          merchantRequestId: session2.merchantRequestId,
+          customerMessage: shData.data.customer_message || shData.message || "Success. Request accepted for processing. Check your phone for the M-Pesa prompt.",
+          responseDescription: shData.message || "Success",
+          status: session2.status
+        });
+        return;
+      }
       const darajaCreds = getPaymentCreds().daraja;
       const passkey = darajaCreds.passkey?.trim();
       const consumerKey = darajaCreds.consumerKey?.trim();
@@ -2022,6 +2175,7 @@ async function buildApp(options = {}) {
         amountKes: parsedAmount,
         tillType,
         status: "pending",
+        provider: "daraja",
         createdAt: Date.now(),
         lastQueriedAt: Date.now()
       };
@@ -2037,6 +2191,65 @@ async function buildApp(options = {}) {
       const msg = err instanceof Error ? err.message : "M-Pesa STK request failed.";
       res.status(502).json({ error: msg });
     }
+  });
+  app2.post("/api/stackhero-callback", async (req, res) => {
+    try {
+      const webhookSecret = getStackHeroCreds().webhookSecret?.trim();
+      const timestamp = req.get("x-stackhero-timestamp") || "";
+      const signature = req.get("x-stackhero-signature") || "";
+      if (webhookSecret) {
+        const raw = req.rawBody;
+        if (!raw || !timestamp || !signature) {
+          res.status(401).json({ error: "Missing signature" });
+          return;
+        }
+        const expected = "sha256=" + crypto3.createHmac("sha256", webhookSecret).update(`${timestamp}.${raw.toString("utf8")}`).digest("hex");
+        const a = Buffer.from(expected);
+        const b = Buffer.from(signature);
+        if (a.length !== b.length || !crypto3.timingSafeEqual(a, b)) {
+          res.status(401).json({ error: "Invalid signature" });
+          return;
+        }
+        const ts = Number.parseInt(timestamp, 10);
+        if (Number.isFinite(ts) && Math.abs(Date.now() / 1e3 - ts) > 5 * 60) {
+          res.status(401).json({ error: "Stale timestamp" });
+          return;
+        }
+      }
+      const payload = req.body || {};
+      const txId = payload.data?.transaction_request_id;
+      const event = payload.event || "";
+      if (txId && event.startsWith("stkpush.")) {
+        await mutateStkSession(txId, (session) => {
+          if (session.provider !== "stackhero" || session.status !== "pending") return;
+          const st = payload.data?.status;
+          if (!st || st === "pending") return;
+          if (st === "success") {
+            const paidAmount = Number(payload.data?.amount);
+            if (Number.isFinite(paidAmount) && paidAmount < session.amountKes) {
+              session.status = "failed";
+              session.resultDesc = "Paid amount mismatch";
+              return;
+            }
+            session.status = "completed";
+            session.resultCode = 0;
+            session.resultDesc = payload.data?.result_desc || "Confirmed via M-Pesa";
+            if (payload.data?.mpesa_receipt) {
+              session.mpesaReceiptNumber = String(payload.data.mpesa_receipt);
+            }
+            if (payload.data?.transaction_date) {
+              session.transactionDate = String(payload.data.transaction_date);
+            }
+          } else {
+            session.status = "failed";
+            session.resultCode = st;
+            session.resultDesc = payload.data?.result_desc || (st === "cancelled" ? "Transaction cancelled by user" : st === "timeout" ? "Transaction timed out" : "Transaction cancelled or failed");
+          }
+        });
+      }
+    } catch {
+    }
+    res.json({ ResultCode: 0, ResultDesc: "Accepted" });
   });
   app2.post("/api/mpesa-callback", async (req, res) => {
     try {
@@ -2091,7 +2304,11 @@ async function buildApp(options = {}) {
         s.lastQueriedAt = Date.now();
       });
       try {
-        await queryDarajaStkStatus(session);
+        if (session.provider === "stackhero") {
+          await queryStackHeroStkStatus(session);
+        } else {
+          await queryDarajaStkStatus(session);
+        }
         await mutateStkSession(rawId, () => void 0);
       } catch {
       }

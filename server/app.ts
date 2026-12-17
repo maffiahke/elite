@@ -1,10 +1,12 @@
 import 'dotenv/config';
+import crypto from 'crypto';
 import express, { Express, Request, Response } from 'express';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import {
   MpesaStkSession,
+  StkProvider,
   TillType,
   getPaymentCreds,
   lookupStkSession,
@@ -25,6 +27,26 @@ export interface BuildAppOptions {
 // Daraja access token cache, keyed by the credentials it was issued for —
 // saving new credentials in the admin console invalidates it immediately.
 let cachedToken: { credsKey: string; token: string; expiresAt: number } | null = null;
+
+const STACKHERO_BASE_URL = 'https://stackhero.co.ke';
+
+function getStackHeroCreds() {
+  return getPaymentCreds().stackhero;
+}
+
+function isStackHeroConfigured(): boolean {
+  const sh = getStackHeroCreds();
+  return Boolean(sh.accountId?.trim() && sh.secretKey?.trim());
+}
+
+/** Which gateway /api/mpesa-stk should use right now. */
+function resolveStkProvider(): StkProvider {
+  const pref = getPaymentCreds().stkProvider || 'auto';
+  if (pref === 'stackhero') return 'stackhero';
+  if (pref === 'daraja') return 'daraja';
+  // auto: prefer StackHero when it is configured, Daraja otherwise
+  return isStackHeroConfigured() ? 'stackhero' : 'daraja';
+}
 
 function darajaCredsKey(): string {
   const d = getPaymentCreds().daraja;
@@ -71,7 +93,23 @@ function getNairobiTimestamp(): string {
 }
 
 function resolveCallbackUrl(req: Request): string | null {
-  const configured = getPaymentCreds().daraja.callbackUrl?.trim();
+  return resolveGatewayCallbackUrl(req, '/api/mpesa-callback', getPaymentCreds().daraja.callbackUrl);
+}
+
+function resolveStackHeroCallbackUrl(req: Request): string | null {
+  return resolveGatewayCallbackUrl(
+    req,
+    '/api/stackhero-callback',
+    getStackHeroCreds().callbackUrl
+  );
+}
+
+function resolveGatewayCallbackUrl(
+  req: Request,
+  callbackPath: string,
+  configuredUrl: string | undefined
+): string | null {
+  const configured = configuredUrl?.trim();
   if (configured) {
     try {
       const parsed = new URL(configured);
@@ -88,7 +126,7 @@ function resolveCallbackUrl(req: Request): string | null {
     try {
       const base = new URL(appUrl);
       if (base.protocol === 'https:' || base.protocol === 'http:') {
-        return new URL('/api/mpesa-callback', base).toString();
+        return new URL(callbackPath, base).toString();
       }
     } catch {
       // fall through
@@ -99,7 +137,7 @@ function resolveCallbackUrl(req: Request): string | null {
   const proto = req.get('x-forwarded-proto') === 'http' ? 'http' : 'https';
   if (rawHost && /^[a-zA-Z0-9.-]+(:\d{1,5})?$/.test(rawHost)) {
     try {
-      const derived = new URL(`${proto}://${rawHost}/api/mpesa-callback`);
+      const derived = new URL(`${proto}://${rawHost}${callbackPath}`);
       return derived.toString();
     } catch {
       return null;
@@ -168,6 +206,63 @@ async function getDarajaAccessToken(): Promise<string> {
   return data.access_token;
 }
 
+async function queryStackHeroStkStatus(session: MpesaStkSession): Promise<void> {
+  const sh = getStackHeroCreds();
+  if (!sh.accountId?.trim() || !sh.secretKey?.trim()) return;
+
+  const resp = await fetch(`${STACKHERO_BASE_URL}/v1/tstatus`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      account_id: sh.accountId.trim(),
+      secret_key: sh.secretKey.trim(),
+      transaction_request_id: session.checkoutRequestId,
+    }),
+  });
+
+  const data = (await resp.json().catch(() => ({}))) as {
+    success?: boolean;
+    data?: {
+      status?: 'pending' | 'success' | 'cancelled' | 'timeout' | 'failed';
+      result_desc?: string;
+      mpesa_receipt?: string | null;
+      transaction_date?: string | null;
+      amount?: number;
+    };
+  };
+
+  const st = data.data?.status;
+  if (!st || st === 'pending') return;
+
+  if (st === 'success') {
+    const paidAmount = Number(data.data?.amount);
+    if (Number.isFinite(paidAmount) && paidAmount < session.amountKes) {
+      session.status = 'failed';
+      session.resultDesc = 'Paid amount mismatch';
+      return;
+    }
+    session.status = 'completed';
+    session.resultCode = 0;
+    session.resultDesc = data.data?.result_desc || 'Confirmed via M-Pesa';
+    if (data.data?.mpesa_receipt) {
+      session.mpesaReceiptNumber = String(data.data.mpesa_receipt);
+    }
+    if (data.data?.transaction_date) {
+      session.transactionDate = String(data.data.transaction_date);
+    }
+  } else {
+    session.status = 'failed';
+    session.resultCode = st;
+    session.resultDesc =
+      data.data?.result_desc ||
+      (st === 'cancelled'
+        ? 'Transaction cancelled by user'
+        : st === 'timeout'
+          ? 'Transaction timed out'
+          : 'Transaction cancelled or failed');
+  }
+}
+
 async function queryDarajaStkStatus(session: MpesaStkSession): Promise<void> {
   const passkey = getPaymentCreds().daraja.passkey?.trim();
   const codes = resolveShortcodes();
@@ -227,7 +322,16 @@ async function queryDarajaStkStatus(session: MpesaStkSession): Promise<void> {
 export async function buildApp(options: BuildAppOptions = {}): Promise<Express> {
   const app = express();
   app.set('trust proxy', 1);
-  app.use(express.json({ limit: '300kb' }));
+  // Keep the raw body around — StackHero webhook signatures are HMAC over the
+  // exact bytes Stripe-style (timestamp + '.' + rawBody), not re-serialized JSON.
+  app.use(
+    express.json({
+      limit: '300kb',
+      verify: (req, _res, buf) => {
+        (req as Request & { rawBody?: Buffer }).rawBody = buf;
+      },
+    })
+  );
 
   // Neon Postgres data layer + admin/auth API (falls back to a local file store when unconfigured)
   const { initDb, initStkSessions, initFeedStore } = await import('./db');
@@ -246,10 +350,12 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<Express> 
       creds.consumerKey?.trim() && creds.consumerSecret?.trim() && creds.passkey?.trim()
     );
     const supportsBuygoods = Boolean(creds.shortcodeBuygoods?.trim());
+    const provider = resolveStkProvider();
 
     res.json({
-      configured: configured && supportsBuygoods,
+      configured: provider === 'stackhero' ? isStackHeroConfigured() : configured && supportsBuygoods,
       env: getDarajaEnv(),
+      provider,
       supportsPaybill: false,
       supportsBuygoods,
     });
@@ -273,14 +379,107 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<Express> 
       }
 
       const parsedAmount = Math.round(Number(body.amount));
-      if (!Number.isFinite(parsedAmount) || parsedAmount < 1 || parsedAmount > 150000) {
+      if (!Number.isFinite(parsedAmount) || parsedAmount < 1) {
         res.status(400).json({
-          error: 'Amount must be between KSh 1 and KSh 150,000.',
+          error: 'Amount must be at least KSh 1.',
+        });
+        return;
+      }
+
+      const provider = resolveStkProvider();
+      // StackHero caps at 250,000; Daraja Online Lipa caps lower
+      const maxAmount = provider === 'stackhero' ? 250000 : 150000;
+      if (parsedAmount > maxAmount) {
+        res.status(400).json({
+          error: `Amount must be between KSh 1 and KSh ${maxAmount.toLocaleString()}.`,
         });
         return;
       }
 
       const tillType: TillType = 'buygoods';
+
+      if (provider === 'stackhero') {
+        const sh = getStackHeroCreds();
+        const accountId = sh.accountId?.trim();
+        const secretKey = sh.secretKey?.trim();
+        if (!accountId || !secretKey) {
+          res.status(503).json({
+            missingCredentials: true,
+            error:
+              'StackHero deposits are not configured yet. An admin must set the StackHero account ID and secret key in Admin → Payment Methods.',
+          });
+          return;
+        }
+
+        const callbackUrl = resolveStackHeroCallbackUrl(req);
+        const rawRef =
+          typeof body.accountReference === 'string' ? body.accountReference : 'EliteFX';
+        // Paybill refs are letters/digits only (max 12); till refs keep the same
+        // sanitization so one code path serves both account types.
+        const reference = rawRef.replace(/[^a-zA-Z0-9]/g, '').slice(0, 12) || 'EliteFX';
+
+        const shResp = await fetch(`${STACKHERO_BASE_URL}/v1/stkpush`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            account_id: accountId,
+            secret_key: secretKey,
+            phone: normalizedPhone,
+            amount: parsedAmount,
+            reference,
+            description: 'EliteFX Deposit',
+            ...(callbackUrl ? { callback_url: callbackUrl } : {}),
+          }),
+        });
+
+        const shData = (await shResp.json().catch(() => ({}))) as {
+          success?: boolean;
+          message?: string;
+          error?: { code?: string; message?: string; details?: Record<string, string> };
+          data?: {
+            transaction_request_id?: string;
+            status?: string;
+            customer_message?: string;
+          };
+        };
+
+        if (!shResp.ok || !shData.success || !shData.data?.transaction_request_id) {
+          res.status(shResp.status === 401 || shResp.status === 403 ? 400 : 502).json({
+            error:
+              shData.error?.message ||
+              (shData.error?.details ? Object.values(shData.error.details)[0] : undefined) ||
+              'Failed to initiate M-Pesa STK Push via StackHero.',
+          });
+          return;
+        }
+
+        const session: MpesaStkSession = {
+          checkoutRequestId: shData.data.transaction_request_id,
+          merchantRequestId: '',
+          phone: normalizedPhone,
+          amountKes: parsedAmount,
+          tillType,
+          status: 'pending',
+          provider: 'stackhero',
+          createdAt: Date.now(),
+          lastQueriedAt: Date.now(),
+        };
+        await putStkSession(session);
+
+        res.json({
+          checkoutRequestId: session.checkoutRequestId,
+          merchantRequestId: session.merchantRequestId,
+          customerMessage:
+            shData.data.customer_message ||
+            shData.message ||
+            'Success. Request accepted for processing. Check your phone for the M-Pesa prompt.',
+          responseDescription: shData.message || 'Success',
+          status: session.status,
+        });
+        return;
+      }
+
+      // ---- Daraja (Safaricom) path ----
       const darajaCreds = getPaymentCreds().daraja;
       const passkey = darajaCreds.passkey?.trim();
       const consumerKey = darajaCreds.consumerKey?.trim();
@@ -364,6 +563,7 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<Express> 
         amountKes: parsedAmount,
         tillType,
         status: 'pending',
+        provider: 'daraja',
         createdAt: Date.now(),
         lastQueriedAt: Date.now(),
       };
@@ -382,6 +582,94 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<Express> 
       const msg = err instanceof Error ? err.message : 'M-Pesa STK request failed.';
       res.status(502).json({ error: msg });
     }
+  });
+
+  // StackHero STK result webhook (https://stackhero.co.ke/docs — Webhooks).
+  // Events: stkpush.success / failed / cancelled / timeout. Signature is
+  // HMAC-SHA256 over `${timestamp}.${rawBody}` with the account's webhook secret.
+  app.post('/api/stackhero-callback', async (req: Request, res: Response) => {
+    try {
+      const webhookSecret = getStackHeroCreds().webhookSecret?.trim();
+      const timestamp = req.get('x-stackhero-timestamp') || '';
+      const signature = req.get('x-stackhero-signature') || '';
+
+      if (webhookSecret) {
+        const raw = (req as Request & { rawBody?: Buffer }).rawBody;
+        if (!raw || !timestamp || !signature) {
+          res.status(401).json({ error: 'Missing signature' });
+          return;
+        }
+        const expected =
+          'sha256=' +
+          crypto.createHmac('sha256', webhookSecret).update(`${timestamp}.${raw.toString('utf8')}`).digest('hex');
+        const a = Buffer.from(expected);
+        const b = Buffer.from(signature);
+        if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+          res.status(401).json({ error: 'Invalid signature' });
+          return;
+        }
+        const ts = Number.parseInt(timestamp, 10);
+        // Reject replays older than 5 minutes (clock skew of a few seconds allowed)
+        if (Number.isFinite(ts) && Math.abs(Date.now() / 1000 - ts) > 5 * 60) {
+          res.status(401).json({ error: 'Stale timestamp' });
+          return;
+        }
+      }
+
+      const payload = (req.body || {}) as {
+        event?: string;
+        data?: {
+          transaction_request_id?: string;
+          status?: 'pending' | 'success' | 'cancelled' | 'timeout' | 'failed';
+          result_desc?: string;
+          amount?: number;
+          mpesa_receipt?: string | null;
+          transaction_date?: string | null;
+        };
+      };
+
+      const txId = payload.data?.transaction_request_id;
+      const event = payload.event || '';
+      if (txId && event.startsWith('stkpush.')) {
+        await mutateStkSession(txId, (session) => {
+          if (session.provider !== 'stackhero' || session.status !== 'pending') return;
+          const st = payload.data?.status;
+          if (!st || st === 'pending') return;
+
+          if (st === 'success') {
+            const paidAmount = Number(payload.data?.amount);
+            if (Number.isFinite(paidAmount) && paidAmount < session.amountKes) {
+              session.status = 'failed';
+              session.resultDesc = 'Paid amount mismatch';
+              return;
+            }
+            session.status = 'completed';
+            session.resultCode = 0;
+            session.resultDesc = payload.data?.result_desc || 'Confirmed via M-Pesa';
+            if (payload.data?.mpesa_receipt) {
+              session.mpesaReceiptNumber = String(payload.data.mpesa_receipt);
+            }
+            if (payload.data?.transaction_date) {
+              session.transactionDate = String(payload.data.transaction_date);
+            }
+          } else {
+            session.status = 'failed';
+            session.resultCode = st;
+            session.resultDesc =
+              payload.data?.result_desc ||
+              (st === 'cancelled'
+                ? 'Transaction cancelled by user'
+                : st === 'timeout'
+                  ? 'Transaction timed out'
+                  : 'Transaction cancelled or failed');
+          }
+        });
+      }
+    } catch {
+      // Never crash webhook ack
+    }
+
+    res.json({ ResultCode: 0, ResultDesc: 'Accepted' });
   });
 
   // Safaricom Daraja STK Callback Webhook
@@ -460,14 +748,18 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<Express> 
       return;
     }
 
-    // If callback hasn't arrived yet and 4+ seconds passed since last Daraja query, check STK Query API
+    // If callback hasn't arrived yet and 4+ seconds passed since last gateway query, ask the gateway
     if (session.status === 'pending' && Date.now() - session.lastQueriedAt >= 4000) {
       await mutateStkSession(rawId, (s) => {
         s.lastQueriedAt = Date.now();
       });
       try {
-        // queryDarajaStkStatus mutates the shared session object; persist its result
-        await queryDarajaStkStatus(session);
+        // The query helper mutates the shared session object; persist its result
+        if (session.provider === 'stackhero') {
+          await queryStackHeroStkStatus(session);
+        } else {
+          await queryDarajaStkStatus(session);
+        }
         await mutateStkSession(rawId, () => undefined);
       } catch {
         // Keep pending on transient query errors

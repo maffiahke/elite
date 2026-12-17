@@ -3,6 +3,8 @@ export type MpesaTillType = 'paybill' | 'buygoods';
 export interface MpesaConfigInfo {
   configured: boolean;
   env: 'sandbox' | 'production';
+  /** Which gateway handles STK pushes: 'stackhero', 'daraja', or 'auto' resolved server-side. */
+  provider?: 'stackhero' | 'daraja';
   supportsPaybill: boolean;
   supportsBuygoods: boolean;
 }

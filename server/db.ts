@@ -11,6 +11,8 @@ import { buildAdminData, normalizeAdminData } from '../src/data/adminSeed';
 export type TillType = 'paybill' | 'buygoods';
 export type StkStatus = 'pending' | 'completed' | 'failed';
 
+export type StkProvider = 'daraja' | 'stackhero';
+
 export interface MpesaStkSession {
   checkoutRequestId: string;
   merchantRequestId: string;
@@ -18,6 +20,8 @@ export interface MpesaStkSession {
   amountKes: number;
   tillType: TillType;
   status: StkStatus;
+  /** Which gateway initiated this push — decides how status queries/webhooks are handled. */
+  provider?: StkProvider;
   resultCode?: number | string;
   resultDesc?: string;
   mpesaReceiptNumber?: string;
@@ -221,16 +225,29 @@ export interface PaymentCreds {
     shortcodeBuygoods?: string;
     callbackUrl?: string;
   };
+  // StackHero (https://stackhero.co.ke/docs) — alternative M-Pesa STK rails.
+  // Credentials belong to a linked till/paybill/bank account in the merchant
+  // portal; the webhook secret verifies X-StackHero-Signature callbacks.
+  stackhero: {
+    accountId?: string;
+    secretKey?: string;
+    webhookSecret?: string;
+    callbackUrl?: string;
+  };
   nowpayments: {
     apiKey?: string;
     baseUrl?: string;
     ipnCallbackUrl?: string;
   };
+  // Which STK gateway /api/mpesa-stk uses. 'auto' prefers StackHero when it
+  // is configured, falling back to Daraja.
+  stkProvider?: 'auto' | 'daraja' | 'stackhero';
 }
 
 function credsState(): PaymentCreds {
   const meta = state as AdminData & { paymentCreds?: PaymentCreds };
-  if (!meta.paymentCreds) meta.paymentCreds = { daraja: {}, nowpayments: {} };
+  if (!meta.paymentCreds)
+    meta.paymentCreds = { daraja: {}, stackhero: {}, nowpayments: {} };
   return meta.paymentCreds;
 }
 
@@ -253,18 +270,32 @@ export function getPaymentCreds(): PaymentCreds {
       shortcodeBuygoods: c.daraja.shortcodeBuygoods?.trim() || undefined,
       callbackUrl: c.daraja.callbackUrl?.trim() || undefined,
     },
+    stackhero: {
+      accountId: c.stackhero.accountId?.trim() || undefined,
+      secretKey: c.stackhero.secretKey?.trim() || undefined,
+      webhookSecret: c.stackhero.webhookSecret?.trim() || undefined,
+      callbackUrl: c.stackhero.callbackUrl?.trim() || undefined,
+    },
     nowpayments: {
       apiKey: c.nowpayments.apiKey?.trim() || undefined,
       baseUrl: c.nowpayments.baseUrl?.trim() || 'https://api.nowpayments.io/v1',
       ipnCallbackUrl: c.nowpayments.ipnCallbackUrl?.trim() || undefined,
     },
+    stkProvider: c.stkProvider === 'daraja' || c.stkProvider === 'stackhero' ? c.stkProvider : 'auto',
   };
 }
 
-export async function savePaymentCreds(patch: { daraja?: Partial<PaymentCreds['daraja']>; nowpayments?: Partial<PaymentCreds['nowpayments']> }): Promise<PaymentCreds> {
+export async function savePaymentCreds(patch: {
+  daraja?: Partial<PaymentCreds['daraja']>;
+  stackhero?: Partial<PaymentCreds['stackhero']>;
+  nowpayments?: Partial<PaymentCreds['nowpayments']>;
+  stkProvider?: PaymentCreds['stkProvider'];
+}): Promise<PaymentCreds> {
   const c = credsState();
   c.daraja = { ...c.daraja, ...patch.daraja };
+  c.stackhero = { ...c.stackhero, ...patch.stackhero };
   c.nowpayments = { ...c.nowpayments, ...patch.nowpayments };
+  if (patch.stkProvider) c.stkProvider = patch.stkProvider;
   const blob = JSON.stringify(c);
   await db()`INSERT INTO zfx_meta (k, v) VALUES ('payment_creds', ${blob}::jsonb) ON CONFLICT (k) DO UPDATE SET v = ${blob}::jsonb`;
   return c;
@@ -289,6 +320,15 @@ export function getPaymentCredsStatus(): Record<string, unknown> {
       shortcodeBuygoods: c.daraja.shortcodeBuygoods || '',
       callbackUrl: c.daraja.callbackUrl || '',
     },
+    stackhero: {
+      configured: Boolean(c.stackhero.accountId && c.stackhero.secretKey),
+      accountId: c.stackhero.accountId || '',
+      secretKey: maskSecret(c.stackhero.secretKey),
+      webhookSecret: maskSecret(c.stackhero.webhookSecret),
+      callbackUrl: c.stackhero.callbackUrl || '',
+      webhookConfigured: Boolean(c.stackhero.webhookSecret),
+    },
+    stkProvider: c.stkProvider || 'auto',
     nowpayments: {
       configured: Boolean(c.nowpayments.apiKey),
       apiKey: maskSecret(c.nowpayments.apiKey),

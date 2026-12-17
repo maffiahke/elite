@@ -340,6 +340,15 @@ export interface PaymentCredsStatus {
     shortcodeBuygoods: string;
     callbackUrl: string;
   };
+  stackhero: {
+    configured: boolean;
+    accountId: string;
+    secretKey: string | null;
+    webhookSecret: string | null;
+    callbackUrl: string;
+    webhookConfigured: boolean;
+  };
+  stkProvider: 'auto' | 'daraja' | 'stackhero';
   nowpayments: {
     configured: boolean;
     apiKey: string | null;
@@ -361,6 +370,8 @@ export async function fetchPaymentCredsStatus(): Promise<PaymentCredsStatus | 'e
 
 export async function savePaymentCreds(patch: {
   daraja?: Record<string, string | undefined>;
+  stackhero?: Record<string, string | undefined>;
+  stkProvider?: 'auto' | 'daraja' | 'stackhero';
   nowpayments?: Record<string, string | undefined>;
 }): Promise<PaymentCredsStatus | null> {
   try {
