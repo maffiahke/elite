@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { ArrowLeft, Check, Copy, Hash, Send } from 'lucide-react';
+import { CurrencyCode } from '../types/market';
 
 export interface CryptoAssetOption {
   symbol: string;
@@ -60,10 +61,13 @@ export const CRYPTO_OPTIONS: CryptoAssetOption[] = [
 ];
 
 interface CryptoDepositPanelProps {
+  /** Amount the trader wants to fund, in the account currency (KES or USD). */
   amountKes: number;
   conversionRate: number;
   minDepositKes: number;
   maxDepositKes: number;
+  /** Account currency; USD accounts never see a Kenyan reference. */
+  currency?: CurrencyCode;
   /** Admin-configured deposit wallet addresses keyed by coin symbol (e.g. { USDT: 'T...' }). */
   walletOverrides?: Partial<Record<string, string>>;
   onSubmitForApproval: (payload: {
@@ -78,6 +82,7 @@ export const CryptoDepositPanel: React.FC<CryptoDepositPanelProps> = ({
   conversionRate,
   minDepositKes,
   maxDepositKes,
+  currency = 'KES',
   walletOverrides,
   onSubmitForApproval,
 }) => {
@@ -87,7 +92,10 @@ export const CryptoDepositPanel: React.FC<CryptoDepositPanelProps> = ({
   const [error, setError] = useState('');
 
   const rate = conversionRate || 129;
-  const amountUsd = Math.max(0, amountKes / rate);
+  const isUsd = currency === 'USD';
+  const amountUsd = Math.max(0, isUsd ? amountKes : amountKes / rate);
+  const fmtLimit = (kes: number) =>
+    `${isUsd ? '$' : 'KSh'} ${(isUsd ? kes / rate : kes).toLocaleString(undefined, { maximumFractionDigits: 0 })}`;
 
   // Admin-configured deposit wallet wins over the built-in demo address
   const walletOptions = useMemo(
@@ -196,7 +204,7 @@ export const CryptoDepositPanel: React.FC<CryptoDepositPanelProps> = ({
             {cryptoAmountStr} {selectedCoin.symbol}
           </div>
           <div className="text-[10px] font-mono text-gray-500">
-            ≈ ${amountUsd.toFixed(2)} USD (KSh {amountKes.toLocaleString()})
+            ≈ ${amountUsd.toFixed(2)} USD{isUsd ? '' : ` (KSh ${amountKes.toLocaleString()})`}
           </div>
         </div>
 
@@ -271,9 +279,12 @@ export const CryptoDepositPanel: React.FC<CryptoDepositPanelProps> = ({
       <button
         type="button"
         onClick={() => {
-          if (amountKes < minDepositKes || amountKes > maxDepositKes) {
+          // Limits are configured in KES; compare in KES so both currencies work,
+          // but always word the error in the account currency.
+          const amountInKes = isUsd ? amountUsd * rate : amountKes;
+          if (amountInKes < minDepositKes || amountInKes > maxDepositKes) {
             setError(
-              `Amount must be between KSh ${minDepositKes.toLocaleString()} and KSh ${maxDepositKes.toLocaleString()}.`
+              `Amount must be between ${fmtLimit(minDepositKes)} and ${fmtLimit(maxDepositKes)}.`
             );
             return;
           }

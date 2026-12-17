@@ -36,6 +36,7 @@ import {
   TransactionRecord,
   UserAccount,
 } from './types/market';
+import { currencyForAccount } from './utils/currency';
 import { generateHistoricalCandles, playTradeSound, stepLiveCandle } from './utils/marketSim';
 import {
   loadCopyTraders,
@@ -126,9 +127,12 @@ export default function App() {
   const [demoBalanceUsd, setDemoBalanceUsd] = useState<number>(() =>
     loadDemoBalance(settings.demo_starting_balance)
   );
-  const [currency, setCurrency] = useState<CurrencyCode>(() =>
-    loadCurrency(settings.default_currency)
-  );
+  // The account's country decides the currency: Kenyan accounts always trade in
+  // KES, international accounts always in USD. Only guests/demo users may pick.
+  const [currency, setCurrency] = useState<CurrencyCode>(() => {
+    const signedIn = loadUser();
+    return signedIn ? currencyForAccount(signedIn) : loadCurrency(settings.default_currency);
+  });
   const [isDark, setIsDark] = useState<boolean>(() => loadTheme() === 'dark');
 
   const [selectedPairId, setSelectedPairId] = useState<string>(pairs[0].id);
@@ -201,6 +205,15 @@ export default function App() {
     else root.classList.remove('dark');
     saveTheme(isDark ? 'dark' : 'light');
   }, [isDark]);
+
+  // A restored session (page reload) must land on its account currency
+  useEffect(() => {
+    const signedIn = loadUser();
+    if (!signedIn) return;
+    const pinned = currencyForAccount(signedIn);
+    setCurrency(pinned);
+    saveCurrency(pinned);
+  }, []);
 
   // Live-sync admin store changes (settings edits, user balance updates, bans) into the app
   useEffect(
@@ -347,6 +360,8 @@ export default function App() {
       ? realTotalKes / rate
       : realTotalKes;
 
+  // Country flag next to the balance: Kenya for KES accounts, US for USD accounts
+  const accountFlagUrl = `https://s3-symbol-logo.tradingview.com/country/${currency === 'KES' ? 'KE' : 'US'}.svg`;
   const sym = currency === 'USD' ? '$' : 'KSh';
   const clampStakeKes = (kes: number) =>
     Math.min(Math.max(Math.round(kes), settings.min_stake_kes), settings.max_stake_kes);
@@ -364,6 +379,14 @@ export default function App() {
     [joinedTours]
   );
 
+
+  /** Real accounts are locked to their account currency; toggling is for demo/guest. */
+  const toggleCurrency = () => {
+    if (user) return;
+    const next: CurrencyCode = currency === 'KES' ? 'USD' : 'KES';
+    setCurrency(next);
+    saveCurrency(next);
+  };
 
   const handleAccountModeChange = (nextMode: AccountMode) => {
     if (activeTrade) {
@@ -749,7 +772,7 @@ export default function App() {
         : {
             kind: 'win',
             title: 'Deposit Credited',
-            subtitle: `+KSh ${amountKes.toLocaleString()} via ${method}`,
+            subtitle: `+${formatKes(amountKes)} via ${method}`,
           }
     );
   };
@@ -868,11 +891,10 @@ export default function App() {
         accountMode={isDemo ? 'demo' : 'real'}
         onAccountModeChange={handleAccountModeChange}
         activeCurrency={currency}
-        onToggleCurrency={() => {
-          const next: CurrencyCode = currency === 'KES' ? 'USD' : 'KES';
-          setCurrency(next);
-          saveCurrency(next);
-        }}
+        onToggleCurrency={toggleCurrency}
+        currencyLocked={Boolean(user)}
+        accountCurrency={currency}
+        flagUrl={accountFlagUrl}
         formattedBalance={formattedSidebarBalance}
         currentRoute={route}
         isDark={isDark}
@@ -899,7 +921,11 @@ export default function App() {
           setRightTab('tournaments');
           setMobileTab('tournaments');
         }}
-        onDepositClick={() => setDepositOpen(true)}
+        onDepositClick={() => {
+          // Signed-in accounts fund from their dashboard; guests get the quick modal
+          if (user) navigate('/dashboard/deposit');
+          else setDepositOpen(true);
+        }}
         onCopyTradingClick={openCopyTrading}
         copyTradingCount={copyTraders.length}
         onNavigate={(nextRoute) => {
@@ -930,7 +956,7 @@ export default function App() {
           onWithdraw={handleWithdraw}
           onClaimReferral={() => {
             if (user.referral_balance_kes < settings.min_referral_withdrawal_kes) {
-              return `Minimum claim is KSh ${settings.min_referral_withdrawal_kes.toLocaleString()}.`;
+              return `Minimum claim is ${formatKes(settings.min_referral_withdrawal_kes)}.`;
             }
             const claimed = user.referral_balance_kes;
             const updated = {
@@ -952,7 +978,7 @@ export default function App() {
             const nextTx = [txn, ...transactions];
             setTransactions(nextTx);
             saveTransactions(nextTx);
-            return `Claimed KSh ${claimed.toLocaleString()} into your main balance!`;
+            return `Claimed ${formatKes(claimed)} into your main balance!`;
           }}
           onCreateTicket={(category, subject, message) => {
             const tk: SupportTicket = {
@@ -1001,7 +1027,7 @@ export default function App() {
                 status: 'completed',
                 reference: promo.code,
               });
-              return `Promo ${promo.code} applied! +KSh ${bonusAmt.toLocaleString()} bonus credited.`;
+              return `Promo ${promo.code} applied! +${formatKes(bonusAmt)} bonus credited.`;
             }
             return 'Invalid or inactive promo code.';
           }}
@@ -1031,11 +1057,8 @@ export default function App() {
                     </span>
                     <button
                       type="button"
-                      onClick={() => {
-                        const next: CurrencyCode = currency === 'KES' ? 'USD' : 'KES';
-                        setCurrency(next);
-                        saveCurrency(next);
-                      }}
+                      onClick={toggleCurrency}
+                      disabled={Boolean(user)}
                       title="Switch currency"
                       className="bg-gray-200 dark:bg-[#1f2937] hover:border-[var(--theme-accent)] border border-transparent px-2 py-1 rounded text-[10px] font-mono font-bold transition-colors"
                     >
@@ -1052,8 +1075,8 @@ export default function App() {
                     </span>
                     {!isDemo && (
                       <img
-                        src="https://s3-symbol-logo.tradingview.com/country/US.svg"
-                        alt="US"
+                        src={accountFlagUrl}
+                        alt={currency}
                         className="w-4 h-4 rounded-full object-cover shrink-0 border border-black/15 dark:border-white/15"
                       />
                     )}
@@ -1204,8 +1227,8 @@ export default function App() {
                     <div className="flex items-center gap-2 text-sm xl:text-base font-mono font-bold whitespace-nowrap">
                       {!isDemo && (
                         <img
-                          src="https://s3-symbol-logo.tradingview.com/country/US.svg"
-                          alt="US"
+                          src={accountFlagUrl}
+                          alt={currency}
                           className="w-5 h-5 rounded-full object-cover shrink-0 border border-black/15 dark:border-white/15"
                         />
                       )}
@@ -1234,14 +1257,12 @@ export default function App() {
                   </span>
                   <button
                     type="button"
-                    onClick={() => {
-                      const next: CurrencyCode = currency === 'KES' ? 'USD' : 'KES';
-                      setCurrency(next);
-                      saveCurrency(next);
-                    }}
-                    className="bg-gray-100 dark:bg-[#1f2937] px-2.5 py-1 rounded border border-gray-300 dark:border-[#374151] text-xs xl:text-sm flex items-center gap-2 hover:border-[var(--theme-accent)] transition-colors shrink-0"
+                    onClick={toggleCurrency}
+                    title={user ? `Account currency: ${currency}` : 'Switch currency'}
+                    disabled={Boolean(user)}
+                    className="bg-gray-100 dark:bg-[#1f2937] px-2.5 py-1 rounded border border-gray-300 dark:border-[#374151] text-xs xl:text-sm flex items-center gap-2 hover:border-[var(--theme-accent)] transition-colors shrink-0 disabled:cursor-default disabled:hover:border-gray-300 dark:disabled:hover:border-[#374151]"
                   >
-                    <span className="text-gray-500 dark:text-gray-400">Global</span>
+                    <span className="text-gray-500 dark:text-gray-400">{user ? 'Account' : 'Global'}</span>
                     <span className="font-mono font-bold">{currency}</span>
                   </button>
                 </div>
@@ -1406,12 +1427,10 @@ export default function App() {
           const finalUser = res.user;
           setUser(finalUser);
           saveUser(finalUser);
-          if (mode === 'register') {
-            const assignedCurrency: CurrencyCode =
-              finalUser.country_code && finalUser.country_code !== 'KE' ? 'USD' : 'KES';
-            setCurrency(assignedCurrency);
-            saveCurrency(assignedCurrency);
-          }
+          // Registered country pins the currency: Kenya → KES, international → USD
+          const assignedCurrency = currencyForAccount(finalUser);
+          setCurrency(assignedCurrency);
+          saveCurrency(assignedCurrency);
           setAuthModal((prev) => ({ ...prev, open: false }));
           pushToast({
             kind: 'win',
@@ -1451,6 +1470,7 @@ export default function App() {
         onClose={() => setDepositOpen(false)}
         user={user}
         settings={settings}
+        currency={currency}
         onDepositConfirmed={handleDepositConfirmed}
         onLoginRequired={() => setAuthModal({ open: true, mode: 'login' })}
       />

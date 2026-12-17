@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { AlertTriangle, ArrowLeft, CheckCircle2, Send, Wallet } from 'lucide-react';
+import { CurrencyCode } from '../types/market';
 import { CRYPTO_OPTIONS, CryptoAssetOption } from './CryptoDepositPanel';
 
 interface CryptoWithdrawPanelProps {
@@ -8,6 +9,8 @@ interface CryptoWithdrawPanelProps {
   minWithdrawalKes: number;
   maxWithdrawalKes: number;
   availableBalanceKes: number;
+  /** Account currency; USD accounts never see a Kenyan reference. */
+  currency?: CurrencyCode;
   onRequestWithdrawal: (payload: {
     coin: CryptoAssetOption;
     cryptoAmountStr: string;
@@ -21,6 +24,7 @@ export const CryptoWithdrawPanel: React.FC<CryptoWithdrawPanelProps> = ({
   minWithdrawalKes,
   maxWithdrawalKes,
   availableBalanceKes,
+  currency = 'KES',
   onRequestWithdrawal,
 }) => {
   const [selectedCoin, setSelectedCoin] = useState<CryptoAssetOption | null>(null);
@@ -33,7 +37,10 @@ export const CryptoWithdrawPanel: React.FC<CryptoWithdrawPanelProps> = ({
   } | null>(null);
 
   const rate = conversionRate || 129;
-  const amountUsd = Math.max(0, amountKes / rate);
+  const isUsd = currency === 'USD';
+  const amountUsd = Math.max(0, isUsd ? amountKes : amountKes / rate);
+  const fmtLimit = (kes: number) =>
+    `${isUsd ? '$' : 'KSh'} ${(isUsd ? kes / rate : kes).toLocaleString(undefined, { maximumFractionDigits: 0 })}`;
 
   if (submittedInfo) {
     return (
@@ -121,13 +128,16 @@ export const CryptoWithdrawPanel: React.FC<CryptoWithdrawPanelProps> = ({
   const cryptoAmountStr = (amountUsd / selectedCoin.usdPrice).toFixed(selectedCoin.decimals);
 
   const handleSubmit = () => {
-    if (amountKes < minWithdrawalKes || amountKes > maxWithdrawalKes) {
+    // Limits and the wallet headroom are stored in KES; compare in KES so the
+    // check works in either currency, but word it in the account currency.
+    const amountInKes = isUsd ? amountUsd * rate : amountKes;
+    if (amountInKes < minWithdrawalKes || amountInKes > maxWithdrawalKes) {
       setError(
-        `Withdrawal must be between KSh ${minWithdrawalKes.toLocaleString()} and KSh ${maxWithdrawalKes.toLocaleString()}.`
+        `Withdrawal must be between ${fmtLimit(minWithdrawalKes)} and ${fmtLimit(maxWithdrawalKes)}.`
       );
       return;
     }
-    if (amountKes > availableBalanceKes) {
+    if (amountInKes > availableBalanceKes) {
       setError('Insufficient withdrawable balance.');
       return;
     }
@@ -198,7 +208,7 @@ export const CryptoWithdrawPanel: React.FC<CryptoWithdrawPanelProps> = ({
           {cryptoAmountStr} {selectedCoin.symbol}
         </div>
         <div className="text-[10px] font-mono text-gray-500">
-          ≈ ${amountUsd.toFixed(2)} USD (KSh {amountKes.toLocaleString()})
+          ≈ ${amountUsd.toFixed(2)} USD{isUsd ? '' : ` (KSh ${amountKes.toLocaleString()})`}
         </div>
       </div>
 

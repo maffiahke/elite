@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { CheckCircle2, Clock, Loader2, RefreshCw, Smartphone, X } from 'lucide-react';
-import { PublicSettings, UserAccount } from '../types/market';
+import { CurrencyCode, PublicSettings, UserAccount } from '../types/market';
 import {
   getMpesaStatus,
   initiateMpesaStk,
@@ -13,6 +13,8 @@ interface DepositModalProps {
   onClose: () => void;
   user: UserAccount | null;
   settings: PublicSettings;
+  /** Account currency: KES for Kenya, USD everywhere else. */
+  currency?: CurrencyCode;
   onDepositConfirmed: (
     amountKes: number,
     bonusKes: number,
@@ -29,11 +31,22 @@ export const DepositModal: React.FC<DepositModalProps> = ({
   onClose,
   user,
   settings,
+  currency = 'KES',
   onDepositConfirmed,
   onLoginRequired,
 }) => {
+  const isUsd = currency === 'USD';
+  const rate = settings.conversion_rate || 129;
+  const sym = isUsd ? '$' : 'KSh';
+  /** Amount typed in the account currency → KES ledger value. */
+  const toLedgerKes = (v: number) => Math.round(isUsd ? v * rate : v);
+  const limitInCurrency = (kes: number) => (isUsd ? kes / rate : kes);
+  const fmtLimit = (kes: number) =>
+    `${sym} ${limitInCurrency(kes).toLocaleString(undefined, { maximumFractionDigits: 0 })}`;
+  const quickAmounts = isUsd ? [5, 10, 25, 50, 100, 200] : QUICK_KES;
+
   const [method, setMethod] = useState<'mpesa' | 'tigopesa' | 'airtel' | 'crypto'>('mpesa');
-  const [amountStr, setAmountStr] = useState('1000');
+  const [amountStr, setAmountStr] = useState(() => (currency === 'USD' ? '25' : '1000'));
   const [phone, setPhone] = useState(user?.phone || '0712345678');
   const [step, setStep] = useState<'form' | 'pending' | 'completed' | 'submitted'>('form');
   const [checkoutId, setCheckoutId] = useState<string | null>(null);
@@ -88,7 +101,7 @@ export const DepositModal: React.FC<DepositModalProps> = ({
 
   if (!open) return null;
 
-  const amountKes = Number.parseFloat(amountStr) || 0;
+  const amountKes = toLedgerKes(Number.parseFloat(amountStr) || 0);
   const bonusEligible =
     settings.deposit_bonus_enabled && amountKes >= settings.min_deposit_kes;
   const bonusKes = bonusEligible
@@ -145,7 +158,7 @@ export const DepositModal: React.FC<DepositModalProps> = ({
     }
     if (amountKes < settings.min_deposit_kes || amountKes > settings.max_deposit_kes) {
       setError(
-        `Enter an amount between KSh ${settings.min_deposit_kes.toLocaleString()} and KSh ${settings.max_deposit_kes.toLocaleString()}.`
+        `Enter an amount between ${fmtLimit(settings.min_deposit_kes)} and ${fmtLimit(settings.max_deposit_kes)}.`
       );
       return;
     }
@@ -234,7 +247,7 @@ export const DepositModal: React.FC<DepositModalProps> = ({
               <strong className="font-mono text-gray-900 dark:text-white">
                 {submittedSummary.cryptoAmount} {submittedSummary.coinSymbol}
               </strong>{' '}
-              (KSh {amountKes.toLocaleString()}) has been submitted for verification.
+              ({sym} {(isUsd ? amountKes / rate : amountKes).toLocaleString(undefined, { maximumFractionDigits: 2 })}) has been submitted for verification.
             </p>
             {submittedSummary.txHash && (
               <div className="text-[11px] font-mono bg-gray-50 dark:bg-[#0a0f1c] border border-gray-200 dark:border-[#1f2937] rounded-lg px-3 py-2 break-all text-gray-600 dark:text-gray-300">
@@ -257,9 +270,9 @@ export const DepositModal: React.FC<DepositModalProps> = ({
             <CheckCircle2 className="w-12 h-12 text-[#10b981] mx-auto" />
             <div className="text-lg font-bold">Deposit Credited!</div>
             <p className="text-xs text-gray-500 dark:text-gray-400">
-              KSh {amountKes.toLocaleString()} via {methodLabel}
+              {fmtLimit(amountKes)} via {methodLabel}
               {receiptNumber ? ` (Receipt ${receiptNumber})` : ''}
-              {bonusKes > 0 ? ` + KSh ${bonusKes.toLocaleString()} bonus` : ''} added to your
+              {bonusKes > 0 ? ` + ${fmtLimit(bonusKes)} bonus` : ''} added to your
               account.
             </p>
             <button
@@ -281,7 +294,7 @@ export const DepositModal: React.FC<DepositModalProps> = ({
             </div>
             <p className="text-xs text-gray-500 dark:text-gray-400 leading-relaxed">
               {customerMessage ||
-                `Check ${phone} and enter your M-Pesa PIN to confirm KSh ${amountKes.toLocaleString()}.`}
+                `Check ${phone} and enter your M-Pesa PIN to confirm ${fmtLimit(amountKes)}.`}
             </p>
             {checkoutId && (
               <div className="text-[10px] font-mono text-gray-400 break-all px-2">
@@ -333,10 +346,11 @@ export const DepositModal: React.FC<DepositModalProps> = ({
 
             <div>
               <div className="flex items-center justify-between text-xs mb-1">
-                <span className="font-semibold text-gray-600 dark:text-gray-300">Amount (KES)</span>
+                <span className="font-semibold text-gray-600 dark:text-gray-300">
+                  Amount ({isUsd ? 'USD' : 'KES'})
+                </span>
                 <span className="font-mono text-gray-500">
-                  Min: KSh {settings.min_deposit_kes.toLocaleString()} · Max: KSh{' '}
-                  {settings.max_deposit_kes.toLocaleString()}
+                  Min: {fmtLimit(settings.min_deposit_kes)} · Max: {fmtLimit(settings.max_deposit_kes)}
                 </span>
               </div>
               <input
@@ -346,18 +360,18 @@ export const DepositModal: React.FC<DepositModalProps> = ({
                 className="w-full h-11 px-3 rounded-lg bg-gray-50 dark:bg-[#0a0f1c] border border-gray-300 dark:border-[#374151] font-mono text-base font-bold focus:outline-none focus:border-[var(--theme-accent)]"
               />
               <div className="grid grid-cols-3 gap-1.5 mt-2">
-                {QUICK_KES.map((v) => (
+                {quickAmounts.map((v) => (
                   <button
                     key={v}
                     type="button"
                     onClick={() => setAmountStr(String(v))}
                     className={`py-1.5 rounded-lg text-xs font-mono font-semibold border transition-colors ${
-                      amountKes === v
+                      amountKes === toLedgerKes(v)
                         ? 'border-[var(--theme-accent)] bg-[var(--theme-accent)] text-black font-bold'
                         : 'border-gray-200 dark:border-[#374151] bg-gray-100 dark:bg-[#1f2937] text-gray-700 dark:text-gray-300'
                     }`}
                   >
-                    KSh {v.toLocaleString()}
+                    {sym} {v.toLocaleString()}
                   </button>
                 ))}
               </div>
@@ -397,7 +411,8 @@ export const DepositModal: React.FC<DepositModalProps> = ({
 
             {method === 'crypto' ? (
               <CryptoDepositPanel
-                amountKes={amountKes}
+                amountKes={Number.parseFloat(amountStr) || 0}
+                currency={currency}
                 conversionRate={settings.conversion_rate}
                 minDepositKes={settings.min_deposit_kes}
                 maxDepositKes={settings.max_deposit_kes}
@@ -440,7 +455,7 @@ export const DepositModal: React.FC<DepositModalProps> = ({
                   className="w-full h-12 rounded-lg bg-[#22c55e] hover:bg-[#16a34a] text-black font-black text-sm transition-colors"
                 >
                   {bonusKes > 0
-                    ? `Deposit KSh ${amountKes.toLocaleString()} + get KSh ${bonusKes.toLocaleString()} bonus`
+                    ? `Deposit ${fmtLimit(amountKes)} + get ${fmtLimit(bonusKes)} bonus`
                     : `Deposit via ${methodLabel}`}
                 </button>
               </>

@@ -310,7 +310,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                       Country
                     </label>
                     <span className="text-[11px] font-mono font-bold text-[#10b981]">
-                      Currency: {selectedCountry.defaultCurrency === 'USD' ? '$ USD' : 'KSh KES'}
+                      Currency: {selectedCountry.defaultCurrency === 'USD' ? '$ USD' : 'KES (Kenya)'}
                     </span>
                   </div>
                   <button

@@ -28,6 +28,11 @@ interface HeaderProps {
   onAccountModeChange: (mode: AccountMode) => void;
   activeCurrency: CurrencyCode;
   onToggleCurrency: () => void;
+  /** Real accounts are pinned to their country's currency; only guests can switch. */
+  currencyLocked?: boolean;
+  accountCurrency?: CurrencyCode;
+  /** Country flag of the account currency (KE for KES, US for USD). */
+  flagUrl?: string;
   formattedBalance: string;
   currentRoute: AppRoute;
   isDark: boolean;
@@ -68,6 +73,9 @@ export const Header: React.FC<HeaderProps> = ({
   onAccountModeChange,
   activeCurrency,
   onToggleCurrency,
+  currencyLocked = false,
+  accountCurrency,
+  flagUrl,
   formattedBalance,
   currentRoute,
   isDark,
@@ -256,7 +264,12 @@ export const Header: React.FC<HeaderProps> = ({
             <button
               type="button"
               onClick={onToggleCurrency}
-              title="Switch currency (KES / USD)"
+              disabled={currencyLocked}
+              title={
+                currencyLocked
+                  ? `Account currency (${accountCurrency})`
+                  : 'Switch currency (KES / USD)'
+              }
               className="h-8 px-2.5 text-xs font-mono font-bold text-gray-700 dark:text-slate-200 hover:bg-gray-100 dark:hover:bg-slate-800 transition-colors whitespace-nowrap"
             >
               {activeCurrency}
@@ -352,8 +365,11 @@ export const Header: React.FC<HeaderProps> = ({
                 <div className="flex items-center gap-1.5 text-[11px] font-mono font-bold text-[#22c55e] leading-tight truncate">
                   {accountMode === 'real' && (
                     <img
-                      src="https://s3-symbol-logo.tradingview.com/country/US.svg"
-                      alt="US"
+                      src={
+                        flagUrl ||
+                        `https://s3-symbol-logo.tradingview.com/country/${activeCurrency === 'KES' ? 'KE' : 'US'}.svg`
+                      }
+                      alt={activeCurrency}
                       className="w-3.5 h-3.5 rounded-full object-cover shrink-0 border border-black/15 dark:border-white/15"
                     />
                   )}

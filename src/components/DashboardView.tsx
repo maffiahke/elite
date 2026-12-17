@@ -30,6 +30,7 @@ import {
   TransactionRecord,
   UserAccount,
 } from '../types/market';
+import { isKenyanAccount } from '../utils/currency';
 
 interface DashboardViewProps {
   route: AppRoute;
@@ -99,11 +100,25 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const isUsd = currency === 'USD';
   const sym = isUsd ? '$' : 'KSh';
   const rate = settings.conversion_rate || 129;
+  const accountFlagUrl = `https://s3-symbol-logo.tradingview.com/country/${isUsd ? 'US' : 'KE'}.svg`;
 
   const fmtMoney = (kes: number) => {
     const val = isUsd ? kes / rate : kes;
     return `${sym} ${val.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
   };
+
+  /** Compact amount without decimals, e.g. "KSh 1,000" or "$ 750". */
+  const fmtCompact = (kes: number) =>
+    `${sym} ${(isUsd ? kes / rate : kes).toLocaleString(undefined, { maximumFractionDigits: 0 })}`;
+
+  /** Convert an amount typed in the account currency into its KES ledger value. */
+  const toLedgerKes = (v: number) => (isUsd ? v * rate : v);
+  const quickDeposit = isUsd ? [5, 10, 25, 50, 100, 200] : [300, 500, 1000, 2000, 5000, 10000];
+  const quickWithdraw = isUsd ? [5, 10, 25, 50] : [500, 1000, 2500, 5000];
+  // Fee-bearing transfer rails belong to Kenya only.
+  const wdMethods = isKenyanAccount(user)
+    ? (['M-Pesa', 'Bank', 'Crypto'] as const)
+    : (['Bank', 'Crypto'] as const);
 
   // Profile form state
   const [editUsername, setEditUsername] = useState(user.username);
@@ -116,7 +131,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const [passMsg, setPassMsg] = useState('');
 
   // Deposit form state
-  const [depAmount, setDepAmount] = useState('1000');
+  // Amount is typed in the account currency (KEN = KSh, international = USD)
+  const [depAmount, setDepAmount] = useState(isUsd ? '25' : '1000');
   const [depMethod, setDepMethod] = useState<'M-Pesa' | 'Tigo Pesa' | 'Airtel' | 'Crypto'>('M-Pesa');
   const [depPhone, setDepPhone] = useState(user.phone);
   const [depBusy, setDepBusy] = useState(false);
@@ -149,7 +165,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   }, []);
 
   // Withdraw form state
-  const [wdAmount, setWdAmount] = useState('500');
+  const [wdAmount, setWdAmount] = useState(isUsd ? '10' : '500');
   const [wdMethod, setWdMethod] = useState<'M-Pesa' | 'Bank' | 'Crypto'>('M-Pesa');
   const [wdMsg, setWdMsg] = useState('');
   const [wdError, setWdError] = useState('');
@@ -173,7 +189,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
   const referralUrl = `${window.location.origin}/?ref=${user.referral_code}`;
 
-  const parsedDepKes = Math.max(0, Number.parseFloat(depAmount) || 0);
+  // The typed amount is in the account currency; the ledger stores KES.
+  const parsedDepKes = Math.round(toLedgerKes(Math.max(0, Number.parseFloat(depAmount) || 0)));
   const depBonusPct = !user.has_deposited
     ? parsedDepKes >= 5000
       ? 200
@@ -204,8 +221,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             <div className="text-xs font-bold truncate">{user.username}</div>
             <div className="flex items-center gap-1.5 text-[11px] font-mono font-bold text-[#22c55e] truncate">
               <img
-                src="https://s3-symbol-logo.tradingview.com/country/US.svg"
-                alt="US"
+                src={accountFlagUrl}
+                alt={currency}
                 className="w-3.5 h-3.5 rounded-full object-cover shrink-0 border border-black/15 dark:border-white/15"
               />
               <span className="truncate">{fmtMoney(user.balance_kes)}</span>
@@ -358,8 +375,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     <div className="text-gray-500">Main Balance</div>
                     <div className="flex items-center gap-1.5 font-mono font-bold text-sm text-[#22c55e] mt-1">
                       <img
-                        src="https://s3-symbol-logo.tradingview.com/country/US.svg"
-                        alt="US"
+                        src={accountFlagUrl}
+                        alt={currency}
                         className="w-4 h-4 rounded-full object-cover shrink-0 border border-black/15 dark:border-white/15"
                       />
                       <span>{fmtMoney(user.balance_kes)}</span>
@@ -509,7 +526,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 <div>
                   <h1 className="text-lg sm:text-xl font-bold">Deposit Funds</h1>
                   <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
-                    Instant funding via M-Pesa, mobile money, or USDT
+                    {isKenyanAccount(user)
+                      ? 'Instant funding via M-Pesa, mobile money, or crypto'
+                      : 'Instant funding via bank transfer or crypto'}
                   </p>
                 </div>
                 <div className="sm:text-right">
@@ -572,10 +591,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
               <div className="space-y-2">
                 <div className="flex flex-wrap justify-between gap-1 text-xs">
-                  <span className="font-semibold">Amount (KES)</span>
+                  <span className="font-semibold">Amount ({isUsd ? 'USD' : 'KES'})</span>
                   <span className="font-mono text-[11px] sm:text-xs text-gray-500">
-                    Min: KSh {settings.min_deposit_kes.toLocaleString()} · Max: KSh{' '}
-                    {settings.max_deposit_kes.toLocaleString()}
+                    Min: {fmtCompact(settings.min_deposit_kes)} · Max: {fmtCompact(settings.max_deposit_kes)}
                   </span>
                 </div>
                 <input
@@ -585,13 +603,14 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   className="w-full h-11 px-3 rounded-lg bg-gray-50 dark:bg-[#0a0f1c] border border-gray-300 dark:border-[#374151] font-mono text-base font-bold"
                 />
                 <div className="grid grid-cols-3 sm:grid-cols-6 gap-2">
-                  {[300, 500, 1000, 2000, 5000, 10000].map((v) => (
+                  {quickDeposit.map((v) => (
                     <button
                       key={v}
                       type="button"
                       onClick={() => setDepAmount(String(v))}
                       className={`py-1.5 rounded-lg border text-xs font-mono font-semibold transition-colors ${
-                        parsedDepKes === v
+                        Math.round(toLedgerKes(Number.parseFloat(depAmount) || 0)) ===
+                        Math.round(toLedgerKes(v))
                           ? 'border-[#22c55e] bg-[#22c55e] text-slate-950 font-bold'
                           : 'border-gray-200 dark:border-[#374151] hover:border-[#22c55e]'
                       }`}
@@ -608,7 +627,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     {!user.has_deposited ? 'First Deposit Bonus' : 'Deposit Bonus'} ({depBonusPct}%)
                   </span>
                   <span className="font-mono font-black text-amber-600 dark:text-[#facc15]">
-                    + KSh {previewDepBonus.toLocaleString()}
+                    + {fmtCompact(previewDepBonus)}
                   </span>
                 </div>
               )}
@@ -618,7 +637,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
               {depMethod === 'Crypto' ? (
                 <CryptoDepositPanel
-                  amountKes={parsedDepKes}
+                  amountKes={Math.max(0, Number.parseFloat(depAmount) || 0)}
+                  currency={currency}
                   conversionRate={settings.conversion_rate}
                   minDepositKes={settings.min_deposit_kes}
                   maxDepositKes={settings.max_deposit_kes}
@@ -652,12 +672,13 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   type="button"
                   disabled={depBusy}
                   onClick={async () => {
-                    const amt = Number.parseFloat(depAmount) || 0;
+                    const typed = Number.parseFloat(depAmount) || 0;
+                    const amt = Math.round(toLedgerKes(typed));
                     setDepMsg('');
                     setDepError('');
                     if (amt < settings.min_deposit_kes || amt > settings.max_deposit_kes) {
                       setDepError(
-                        `Amount must be between KSh ${settings.min_deposit_kes} and KSh ${settings.max_deposit_kes}.`
+                        `Amount must be between ${fmtCompact(settings.min_deposit_kes)} and ${fmtCompact(settings.max_deposit_kes)}.`
                       );
                       return;
                     }
@@ -685,7 +706,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                           : 'MPESA STK';
                         onDeposit(amt, previewDepBonus, label);
                         setDepMsg(
-                          `Confirmed! KSh ${amt.toLocaleString()} credited${
+                          `Confirmed! ${fmtMoney(amt)} credited${
                             confirmed.mpesaReceiptNumber
                               ? ` (Receipt ${confirmed.mpesaReceiptNumber})`
                               : ''
@@ -706,7 +727,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
                     onDeposit(amt, previewDepBonus, depMethod);
                     setDepMsg(
-                      `Deposited KSh ${amt.toLocaleString()} via ${depMethod} (+KSh ${previewDepBonus.toLocaleString()} bonus).`
+                      `Deposited ${fmtMoney(amt)} via ${depMethod} (+${fmtCompact(previewDepBonus)} bonus).`
                     );
                   }}
                   className="w-full h-12 rounded-xl bg-[#22c55e] hover:bg-[#16a34a] disabled:opacity-60 text-slate-950 font-black text-sm flex items-center justify-center gap-2 transition-colors"
@@ -715,7 +736,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   <span>
                     {depBusy
                       ? 'Waiting for M-Pesa PIN…'
-                      : `Deposit KSh ${parsedDepKes.toLocaleString()} via ${depMethod}`}
+                      : `Deposit ${fmtMoney(parsedDepKes)} via ${depMethod}`}
                   </span>
                 </button>
               )}
@@ -728,7 +749,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 <div>
                   <h1 className="text-lg sm:text-xl font-bold">Withdraw Funds</h1>
                   <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
-                    Withdraw directly to M-Pesa, your linked bank account, or Crypto wallet
+                    {isKenyanAccount(user)
+                      ? 'Withdraw directly to M-Pesa, your linked bank account, or a crypto wallet'
+                      : 'Withdraw to your linked bank account or a crypto wallet'}
                   </p>
                 </div>
                 <div className="sm:text-right">
@@ -740,7 +763,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               </div>
 
               <div className="grid grid-cols-3 gap-2">
-                {(['M-Pesa', 'Bank', 'Crypto'] as const).map((m) => (
+                {wdMethods.map((m) => (
                   <button
                     key={m}
                     type="button"
@@ -777,10 +800,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
               <div className="space-y-2">
                 <div className="flex flex-wrap justify-between gap-1 text-xs">
-                  <span className="font-semibold">Amount (KES)</span>
+                  <span className="font-semibold">Amount ({isUsd ? 'USD' : 'KES'})</span>
                   <span className="font-mono text-[11px] sm:text-xs text-gray-500">
-                    Min: KSh {settings.min_withdrawal_kes.toLocaleString()} · Max: KSh{' '}
-                    {settings.max_withdrawal_kes.toLocaleString()}
+                    Min: {fmtCompact(settings.min_withdrawal_kes)} · Max:{' '}
+                    {fmtCompact(settings.max_withdrawal_kes)}
                   </span>
                 </div>
                 <input
@@ -790,13 +813,14 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   className="w-full h-11 px-3 rounded-lg bg-gray-50 dark:bg-[#0a0f1c] border border-gray-300 dark:border-[#374151] font-mono text-base font-bold"
                 />
                 <div className="grid grid-cols-4 gap-2">
-                  {[500, 1000, 2500, 5000].map((v) => (
+                  {quickWithdraw.map((v) => (
                     <button
                       key={v}
                       type="button"
                       onClick={() => setWdAmount(String(v))}
                       className={`py-1.5 rounded-lg border text-xs font-mono font-semibold transition-colors ${
-                        (Number.parseFloat(wdAmount) || 0) === v
+                        Math.round(toLedgerKes(Number.parseFloat(wdAmount) || 0)) ===
+                        Math.round(toLedgerKes(v))
                           ? 'border-[#22c55e] bg-[#22c55e] text-slate-950 font-bold'
                           : 'border-gray-200 dark:border-[#374151] hover:border-[#22c55e]'
                       }`}
@@ -813,12 +837,13 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               {wdMethod === 'Crypto' ? (
                 <CryptoWithdrawPanel
                   amountKes={Math.max(0, Number.parseFloat(wdAmount) || 0)}
+                  currency={currency}
                   conversionRate={settings.conversion_rate}
                   minWithdrawalKes={settings.min_withdrawal_kes}
                   maxWithdrawalKes={settings.max_withdrawal_kes}
                   availableBalanceKes={user.balance_kes}
                   onRequestWithdrawal={({ coin, cryptoAmountStr, walletAddress }) => {
-                    const amt = Math.max(0, Number.parseFloat(wdAmount) || 0);
+                    const amt = Math.round(toLedgerKes(Math.max(0, Number.parseFloat(wdAmount) || 0)));
                     const ok = onWithdraw(
                       amt,
                       `Crypto · ${coin.symbol} (${cryptoAmountStr} ${coin.symbol})`,
@@ -837,12 +862,12 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 <button
                   type="button"
                   onClick={() => {
-                    const amt = Number.parseFloat(wdAmount) || 0;
+                    const amt = Math.round(toLedgerKes(Number.parseFloat(wdAmount) || 0));
                     setWdMsg('');
                     setWdError('');
                     if (amt < settings.min_withdrawal_kes || amt > settings.max_withdrawal_kes) {
                       setWdError(
-                        `Withdrawal must be between KSh ${settings.min_withdrawal_kes} and KSh ${settings.max_withdrawal_kes}.`
+                        `Withdrawal must be between ${fmtCompact(settings.min_withdrawal_kes)} and ${fmtCompact(settings.max_withdrawal_kes)}.`
                       );
                       return;
                     }
@@ -1024,7 +1049,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     {fmtMoney(user.referral_balance_kes)}
                   </div>
                   <div className="text-[11px] text-gray-500">
-                    Min claim: KSh {settings.min_referral_withdrawal_kes.toLocaleString()}
+                    Min claim: {fmtCompact(settings.min_referral_withdrawal_kes)}
                   </div>
                 </div>
                 <button
@@ -1238,9 +1263,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
               <div className="grid sm:grid-cols-3 gap-3">
                 {[
-                  { pct: '50%', min: 'KSh 300+', desc: 'Starter deposit match' },
-                  { pct: '100%', min: 'KSh 1,000+', desc: 'Double your trading power' },
-                  { pct: '200%', min: 'KSh 5,000+', desc: 'Maximum VIP first-deposit boost' },
+                  { pct: '50%', min: `${fmtCompact(300)}+`, desc: 'Starter deposit match' },
+                  { pct: '100%', min: `${fmtCompact(1000)}+`, desc: 'Double your trading power' },
+                  { pct: '200%', min: `${fmtCompact(5000)}+`, desc: 'Maximum VIP first-deposit boost' },
                 ].map((tier) => (
                   <div
                     key={tier.pct}
