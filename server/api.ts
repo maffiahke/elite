@@ -48,8 +48,37 @@ function authed(req: Request): boolean {
 }
 
 function publicUser(u: AdminUserAccount): UserAccount & { status?: string } {
-  const { status, note, ...rest } = u;
-  return { ...rest, status };
+  // Never expose the password hash to clients.
+  const { status, note, password, ...rest } = u as AdminUserAccount & {
+    password?: string;
+  };
+  return { ...rest, status } as UserAccount & { status?: string };
+}
+
+// ---- Trader password hashing (scrypt, per-user salt) ----
+// Format: "s1$<saltHex>$<hashHex>". Verification is constant-time. Plaintext
+// passwords are never stored.
+function hashPassword(plain: string): string {
+  const salt = crypto.randomBytes(16);
+  const hash = crypto.scryptSync(plain, salt, 32);
+  return `s1$${salt.toString('hex')}$${hash.toString('hex')}`;
+}
+
+function verifyPassword(plain: string, stored: string | undefined): boolean {
+  if (!stored) return false;
+  const parts = stored.split('$');
+  if (parts.length !== 3 || parts[0] !== 's1') {
+    // Legacy/unknown format — fail closed rather than comparing plaintext.
+    return false;
+  }
+  try {
+    const salt = Buffer.from(parts[1], 'hex');
+    const expected = Buffer.from(parts[2], 'hex');
+    const actual = crypto.scryptSync(plain, salt, expected.length);
+    return actual.length === expected.length && crypto.timingSafeEqual(actual, expected);
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -94,8 +123,10 @@ export function registerAdminRoutes(app: Express): void {
       return;
     }
     const s = db.getAdminState();
+    // Password hashes stay server-side — the console only manages balances/status.
+    const users = s.users.map(({ password, ...u }) => u);
     res.json({
-      users: s.users,
+      users,
       txns: s.txns,
       settings: s.settings,
       admin: { username: s.admin.username },
@@ -528,29 +559,46 @@ export function registerAdminRoutes(app: Express): void {
 
   // ---- Trader session endpoints (public, scoped) ----
   app.post('/api/auth/login', guarded(async (req, res) => {
-    const { phone, candidate } = (req.body || {}) as {
+    const { phone, candidate, password } = (req.body || {}) as {
       phone?: string;
       candidate?: UserAccount;
+      password?: string;
     };
     if (!phone || !candidate) {
       res.status(400).json({ error: 'Missing phone or candidate' });
       return;
     }
-    const existing = db.findUserByPhone(phone);
+    const existing = db.findUserById(candidate.id) || db.findUserByPhone(phone);
     if (existing) {
       if (existing.status !== 'active') {
         res.status(403).json({ ok: false, reason: existing.status });
         return;
+      }
+      // If this account has a password set, require it. Accounts without one
+      // (registered before passwords existed) keep phone-only login.
+      if (existing.password) {
+        if (!password) {
+          res.status(401).json({ error: 'Please enter your password.' });
+          return;
+        }
+        if (!verifyPassword(password, existing.password)) {
+          res.status(401).json({ error: 'Incorrect password for this account.' });
+          return;
+        }
       }
       res.json({ ok: true, user: publicUser(existing) });
       return;
     }
     // Admin-only privileges (auto-withdraw, forced win rate, M-Pesa wallet
     // snapshot) are never accepted from a public registration payload.
-    const cleanCandidate: UserAccount = { ...candidate };
-    delete cleanCandidate.auto_withdraw;
-    delete cleanCandidate.win_rate_override;
-    delete cleanCandidate.mpesa_balance_kes;
+    const cleanCandidate: UserAccount & { password?: string } = { ...candidate };
+    delete (cleanCandidate as Partial<AdminUserAccount>).auto_withdraw;
+    delete (cleanCandidate as Partial<AdminUserAccount>).win_rate_override;
+    delete (cleanCandidate as Partial<AdminUserAccount>).mpesa_balance_kes;
+    // Persist the password chosen at registration (hashed; min 6 enforced client-side).
+    if (cleanCandidate.password) {
+      cleanCandidate.password = hashPassword(cleanCandidate.password);
+    }
     const created = await db.upsertUser(cleanCandidate, 'active');
     res.json({ ok: true, user: publicUser(created) });
   }));
@@ -563,6 +611,85 @@ export function registerAdminRoutes(app: Express): void {
     }
     res.json(publicUser(user));
   });
+
+  // Public profile save — the trader-side equivalent of admin's user PATCH.
+  // Only display/banking fields are editable here; money balances, status and
+  // admin privileges are ignored, and the password has its own endpoint.
+  app.put('/api/auth/profile/:id', guarded(async (req, res) => {
+    const body = (req.body || {}) as Partial<UserAccount>;
+    const patch: Partial<UserAccount> = {};
+
+    if (body.username !== undefined) {
+      const username = String(body.username).trim();
+      if (username.length < 2 || username.length > 30) {
+        res.status(400).json({ error: 'Username must be 2–30 characters.' });
+        return;
+      }
+      patch.username = username;
+    }
+    if (body.email !== undefined) {
+      const email = String(body.email).trim();
+      if (!email.includes('@') || email.length > 120) {
+        res.status(400).json({ error: 'Enter a valid email address.' });
+        return;
+      }
+      patch.email = email;
+    }
+    if (body.bank_name !== undefined) {
+      patch.bank_name = String(body.bank_name).trim().slice(0, 60);
+    }
+    if (body.bank_account !== undefined) {
+      patch.bank_account = String(body.bank_account).trim().slice(0, 40);
+    }
+
+    if (Object.keys(patch).length === 0) {
+      res.status(400).json({ error: 'Nothing to update.' });
+      return;
+    }
+
+    const existing = db.findUserById(req.params.id);
+    if (!existing) {
+      res.status(404).json({ error: 'Account not found.' });
+      return;
+    }
+    const updated = await db.updateUser(req.params.id, patch);
+    res.json({ ok: true, user: publicUser(updated!) });
+  }));
+
+  // Password change — verifies the current password when one is already set.
+  app.post('/api/auth/password/:id', guarded(async (req, res) => {
+    const { currentPassword, newPassword } = (req.body || {}) as {
+      currentPassword?: string;
+      newPassword?: string;
+    };
+    if (!newPassword || newPassword.length < 6) {
+      res.status(400).json({ error: 'New password must be at least 6 characters.' });
+      return;
+    }
+    if (newPassword.length > 100) {
+      res.status(400).json({ error: 'New password is too long.' });
+      return;
+    }
+    const existing = db.findUserById(req.params.id);
+    if (!existing) {
+      res.status(404).json({ error: 'Account not found.' });
+      return;
+    }
+    if (existing.password) {
+      if (!currentPassword) {
+        res.status(401).json({ error: 'Enter your current password first.' });
+        return;
+      }
+      if (!verifyPassword(currentPassword, existing.password)) {
+        res.status(401).json({ error: 'Current password is incorrect.' });
+        return;
+      }
+    }
+    const updated = await db.updateUser(req.params.id, {
+      password: hashPassword(newPassword),
+    } as Partial<AdminUserAccount>);
+    res.json({ ok: true, user: publicUser(updated!) });
+  }));
 
   // Fire-and-forget welcome email after client-side registration
   app.post('/api/auth/welcome', (req, res) => {

@@ -31,6 +31,7 @@ import {
   UserAccount,
 } from '../types/market';
 import { isKenyanAccount } from '../utils/currency';
+import { changeTraderPassword, saveTraderProfile } from '../utils/account';
 import { maskAccountNumber, maskEmail, maskPhone, maskUsername } from '../utils/privacy';
 
 interface DashboardViewProps {
@@ -126,10 +127,12 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const [editEmail, setEditEmail] = useState(user.email);
   const [bankName, setBankName] = useState(user.bank_name || '');
   const [bankAccount, setBankAccount] = useState(user.bank_account || '');
-  const [profileSaved, setProfileSaved] = useState('');
+  const [profileMsg, setProfileMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [profileBusy, setProfileBusy] = useState(false);
   const [curPass, setCurPass] = useState('');
   const [newPass, setNewPass] = useState('');
-  const [passMsg, setPassMsg] = useState('');
+  const [passMsg, setPassMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [passBusy, setPassBusy] = useState(false);
 
   // Deposit form state
   // Amount is typed in the account currency (KEN = KSh, international = USD)
@@ -481,23 +484,38 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 <div className="flex items-center gap-3">
                   <button
                     type="button"
-                    onClick={() => {
-                      onUpdateUser({
-                        ...user,
+                    disabled={profileBusy}
+                    onClick={async () => {
+                      const patch = {
                         username: editUsername.trim() || user.username,
                         email: editEmail.trim() || user.email,
                         bank_name: bankName.trim(),
                         bank_account: bankAccount.trim(),
-                      });
-                      setProfileSaved('Profile details updated.');
-                      setTimeout(() => setProfileSaved(''), 2500);
+                      };
+                      setProfileBusy(true);
+                      setProfileMsg(null);
+                      const res = await saveTraderProfile(user.id, patch);
+                      setProfileBusy(false);
+                      if (res.ok && res.user) {
+                        onUpdateUser(res.user);
+                        setProfileMsg({ ok: true, text: 'Profile saved.' });
+                        setTimeout(() => setProfileMsg(null), 2500);
+                      } else {
+                        setProfileMsg({ ok: false, text: res.error || 'Save failed.' });
+                      }
                     }}
-                    className="px-4 py-2 rounded-lg bg-[#22c55e] hover:bg-[#16a34a] text-slate-950 font-bold text-xs transition-colors"
+                    className="px-4 py-2 rounded-lg bg-[#22c55e] hover:bg-[#16a34a] disabled:opacity-60 text-slate-950 font-bold text-xs transition-colors"
                   >
-                    Save Profile
+                    {profileBusy ? 'Saving…' : 'Save Profile'}
                   </button>
-                  {profileSaved && (
-                    <span className="text-xs text-[#22c55e] font-semibold">{profileSaved}</span>
+                  {profileMsg && (
+                    <span
+                      className={`text-xs font-semibold ${
+                        profileMsg.ok ? 'text-[#22c55e]' : 'text-red-500'
+                      }`}
+                    >
+                      {profileMsg.text}
+                    </span>
                   )}
                 </div>
               </div>
@@ -527,21 +545,38 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 <div className="flex items-center gap-3">
                   <button
                     type="button"
-                    onClick={() => {
+                    disabled={passBusy}
+                    onClick={async () => {
                       if (newPass.length < 6) {
-                        setPassMsg('New password must be at least 6 characters.');
+                        setPassMsg({ ok: false, text: 'New password must be at least 6 characters.' });
                         return;
                       }
-                      setCurPass('');
-                      setNewPass('');
-                      setPassMsg('Password updated successfully.');
-                      setTimeout(() => setPassMsg(''), 3000);
+                      setPassBusy(true);
+                      setPassMsg(null);
+                      const res = await changeTraderPassword(user.id, curPass, newPass);
+                      setPassBusy(false);
+                      if (res.ok) {
+                        setCurPass('');
+                        setNewPass('');
+                        setPassMsg({ ok: true, text: 'Password updated.' });
+                        setTimeout(() => setPassMsg(null), 3000);
+                      } else {
+                        setPassMsg({ ok: false, text: res.error || 'Update failed.' });
+                      }
                     }}
-                    className="px-4 py-2 rounded-lg border border-gray-300 dark:border-[#374151] hover:border-[#22c55e] text-xs font-bold transition-colors"
+                    className="px-4 py-2 rounded-lg border border-gray-300 dark:border-[#374151] hover:border-[#22c55e] disabled:opacity-60 text-xs font-bold transition-colors"
                   >
-                    Update Password
+                    {passBusy ? 'Updating…' : 'Update Password'}
                   </button>
-                  {passMsg && <span className="text-xs font-semibold text-[#22c55e]">{passMsg}</span>}
+                  {passMsg && (
+                    <span
+                      className={`text-xs font-semibold ${
+                        passMsg.ok ? 'text-[#22c55e]' : 'text-red-500'
+                      }`}
+                    >
+                      {passMsg.text}
+                    </span>
+                  )}
                 </div>
               </div>
             </div>

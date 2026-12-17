@@ -466,15 +466,20 @@ export interface TraderLoginResult {
   ok: boolean;
   user?: UserAccount;
   reason?: string;
+  /** Server-provided message (e.g. wrong password) shown to the trader. */
+  error?: string;
 }
 
 /** Find the registered account for a phone number, or register the candidate. */
-export async function loginUserByPhone(phone: string, candidate: UserAccount): Promise<TraderLoginResult> {
+export async function loginUserByPhone(
+  phone: string,
+  candidate: UserAccount
+): Promise<TraderLoginResult> {
   try {
     const res = await fetch('/api/auth/login', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ phone, candidate }),
+      body: JSON.stringify({ phone, candidate, password: candidate.password }),
     });
     if (res.ok) {
       const data = (await res.json()) as { ok: boolean; user: UserAccount };
@@ -493,7 +498,8 @@ export async function loginUserByPhone(phone: string, candidate: UserAccount): P
       const data = (await res.json().catch(() => ({}))) as { reason?: string };
       return { ok: false, reason: data.reason || 'suspended' };
     }
-    return { ok: false, reason: 'error' };
+    const errData = (await res.json().catch(() => ({}))) as { error?: string };
+    return { ok: false, reason: 'error', error: errData.error || 'Login failed.' };
   } catch {
     // Offline fallback: use the local registry mirror
     const existing = getAdminData().users.find((u) => u.phone === phone);

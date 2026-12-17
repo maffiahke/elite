@@ -119,6 +119,11 @@ export interface UserAccount {
   has_deposited: boolean;
   bank_name?: string;
   bank_account?: string;
+  /**
+   * Server-side scrypt hash ("s1$salt$hash") — never returned to clients.
+   * Accounts without one log in with their phone number only.
+   */
+  password?: string;
   created_at: string;
   /** Admin-managed per-user forced win rate (%). Null/undefined = fair random outcomes. */
   win_rate_override?: number | null;

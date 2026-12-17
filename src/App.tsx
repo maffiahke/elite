@@ -1417,11 +1417,19 @@ export default function App() {
               : loggedUser;
           const res = await loginUserByPhone(candidate.phone, candidate);
           if (!res.ok || !res.user) {
-            pushToast({
-              kind: 'error',
-              title: res.reason === 'banned' ? 'Account banned' : 'Account suspended',
-              subtitle: 'Contact support for reinstatement',
-            });
+            if (res.reason === 'banned' || res.reason === 'suspended') {
+              pushToast({
+                kind: 'error',
+                title: res.reason === 'banned' ? 'Account banned' : 'Account suspended',
+                subtitle: 'Contact support for reinstatement',
+              });
+            } else {
+              pushToast({
+                kind: 'error',
+                title: 'Login failed',
+                subtitle: res.error || 'Check your phone number and password.',
+              });
+            }
             return;
           }
           const finalUser = res.user;

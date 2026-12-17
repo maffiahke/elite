@@ -144,6 +144,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         referral_balance_kes: 0,
         referral_code: `MP${Math.floor(1000 + Math.random() * 9000)}`,
         has_deposited: false,
+        password,
         created_at: new Date().toISOString(),
       };
       onSuccess(newUser, 'register');
@@ -162,6 +163,9 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       referral_balance_kes: 450,
       referral_code: `MP${cleanPhone.slice(-4)}`,
       has_deposited: true,
+      // Carries the typed password so the server can verify it against the
+      // stored hash when this account has one.
+      password,
       created_at: new Date().toISOString(),
     };
     onSuccess(loggedIn, 'login');

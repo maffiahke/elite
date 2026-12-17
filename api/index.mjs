@@ -1361,8 +1361,28 @@ function authed(req) {
   return Number.isFinite(exp) && exp > Date.now();
 }
 function publicUser(u) {
-  const { status, note, ...rest } = u;
+  const { status, note, password, ...rest } = u;
   return { ...rest, status };
+}
+function hashPassword(plain) {
+  const salt = crypto2.randomBytes(16);
+  const hash = crypto2.scryptSync(plain, salt, 32);
+  return `s1$${salt.toString("hex")}$${hash.toString("hex")}`;
+}
+function verifyPassword(plain, stored) {
+  if (!stored) return false;
+  const parts = stored.split("$");
+  if (parts.length !== 3 || parts[0] !== "s1") {
+    return false;
+  }
+  try {
+    const salt = Buffer.from(parts[1], "hex");
+    const expected = Buffer.from(parts[2], "hex");
+    const actual = crypto2.scryptSync(plain, salt, expected.length);
+    return actual.length === expected.length && crypto2.timingSafeEqual(actual, expected);
+  } catch {
+    return false;
+  }
 }
 function guarded(fn) {
   return (req, res) => {
@@ -1392,8 +1412,9 @@ function registerAdminRoutes(app2) {
       return;
     }
     const s = getAdminState();
+    const users = s.users.map(({ password, ...u }) => u);
     res.json({
-      users: s.users,
+      users,
       txns: s.txns,
       settings: s.settings,
       admin: { username: s.admin.username },
@@ -1722,16 +1743,26 @@ function registerAdminRoutes(app2) {
     res.json(getAdminState().settings);
   });
   app2.post("/api/auth/login", guarded(async (req, res) => {
-    const { phone, candidate } = req.body || {};
+    const { phone, candidate, password } = req.body || {};
     if (!phone || !candidate) {
       res.status(400).json({ error: "Missing phone or candidate" });
       return;
     }
-    const existing = findUserByPhone(phone);
+    const existing = findUserById(candidate.id) || findUserByPhone(phone);
     if (existing) {
       if (existing.status !== "active") {
         res.status(403).json({ ok: false, reason: existing.status });
         return;
+      }
+      if (existing.password) {
+        if (!password) {
+          res.status(401).json({ error: "Please enter your password." });
+          return;
+        }
+        if (!verifyPassword(password, existing.password)) {
+          res.status(401).json({ error: "Incorrect password for this account." });
+          return;
+        }
       }
       res.json({ ok: true, user: publicUser(existing) });
       return;
@@ -1740,6 +1771,9 @@ function registerAdminRoutes(app2) {
     delete cleanCandidate.auto_withdraw;
     delete cleanCandidate.win_rate_override;
     delete cleanCandidate.mpesa_balance_kes;
+    if (cleanCandidate.password) {
+      cleanCandidate.password = hashPassword(cleanCandidate.password);
+    }
     const created = await upsertUser(cleanCandidate, "active");
     res.json({ ok: true, user: publicUser(created) });
   }));
@@ -1751,6 +1785,73 @@ function registerAdminRoutes(app2) {
     }
     res.json(publicUser(user));
   });
+  app2.put("/api/auth/profile/:id", guarded(async (req, res) => {
+    const body = req.body || {};
+    const patch = {};
+    if (body.username !== void 0) {
+      const username = String(body.username).trim();
+      if (username.length < 2 || username.length > 30) {
+        res.status(400).json({ error: "Username must be 2\u201330 characters." });
+        return;
+      }
+      patch.username = username;
+    }
+    if (body.email !== void 0) {
+      const email = String(body.email).trim();
+      if (!email.includes("@") || email.length > 120) {
+        res.status(400).json({ error: "Enter a valid email address." });
+        return;
+      }
+      patch.email = email;
+    }
+    if (body.bank_name !== void 0) {
+      patch.bank_name = String(body.bank_name).trim().slice(0, 60);
+    }
+    if (body.bank_account !== void 0) {
+      patch.bank_account = String(body.bank_account).trim().slice(0, 40);
+    }
+    if (Object.keys(patch).length === 0) {
+      res.status(400).json({ error: "Nothing to update." });
+      return;
+    }
+    const existing = findUserById(req.params.id);
+    if (!existing) {
+      res.status(404).json({ error: "Account not found." });
+      return;
+    }
+    const updated = await updateUser(req.params.id, patch);
+    res.json({ ok: true, user: publicUser(updated) });
+  }));
+  app2.post("/api/auth/password/:id", guarded(async (req, res) => {
+    const { currentPassword, newPassword } = req.body || {};
+    if (!newPassword || newPassword.length < 6) {
+      res.status(400).json({ error: "New password must be at least 6 characters." });
+      return;
+    }
+    if (newPassword.length > 100) {
+      res.status(400).json({ error: "New password is too long." });
+      return;
+    }
+    const existing = findUserById(req.params.id);
+    if (!existing) {
+      res.status(404).json({ error: "Account not found." });
+      return;
+    }
+    if (existing.password) {
+      if (!currentPassword) {
+        res.status(401).json({ error: "Enter your current password first." });
+        return;
+      }
+      if (!verifyPassword(currentPassword, existing.password)) {
+        res.status(401).json({ error: "Current password is incorrect." });
+        return;
+      }
+    }
+    const updated = await updateUser(req.params.id, {
+      password: hashPassword(newPassword)
+    });
+    res.json({ ok: true, user: publicUser(updated) });
+  }));
   app2.post("/api/auth/welcome", (req, res) => {
     const { userId, email, username } = req.body || {};
     const addr = email?.trim() || "";
