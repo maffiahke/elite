@@ -494,7 +494,10 @@ function seedMpesaBalance(id: string): number {
   return MPESA_WALLET_SEED_MIN_KES + (hash % (span + 1));
 }
 
-/** Current simulated M-Pesa balance (seeded on first use; never the trading wallet). */
+/**
+ * Current simulated M-Pesa balance (seeded on first use; never the trading wallet).
+ * Once an admin resets it, the stored value is authoritative — 0 included.
+ */
 export function mpesaBalanceOf(
   user: Pick<AdminUserAccount, 'id' | 'mpesa_balance_kes'>
 ): number {
@@ -502,6 +505,22 @@ export function mpesaBalanceOf(
   return typeof stored === 'number' && Number.isFinite(stored) && stored >= 0
     ? stored
     : seedMpesaBalance(user.id);
+}
+
+/**
+ * Reset the receipt's "New M-PESA balance" so it starts growing again from zero.
+ * Pass an amount to restart from a specific figure instead.
+ */
+export async function resetMpesaWallet(
+  userId: string,
+  startKes = 0
+): Promise<number | null> {
+  const idx = state.users.findIndex((u) => u.id === userId);
+  if (idx < 0) return null;
+  const next = Math.max(0, Math.round((Number(startKes) || 0) * 100) / 100);
+  state.users[idx] = { ...state.users[idx], mpesa_balance_kes: next };
+  await persistUser(userId);
+  return next;
 }
 
 /** Credit a completed M-Pesa payout into the simulated wallet and persist it. */
@@ -517,6 +536,22 @@ export async function creditMpesaWallet(
   state.users[idx] = { ...user, mpesa_balance_kes: next };
   await persistUser(userId);
   return next;
+}
+
+/**
+ * Value shown as "New M-PESA balance" on a completed payout receipt: the
+ * simulated wallet credited with this payout. The figure is snapshotted on the
+ * ledger row so retries/replays never credit twice.
+ */
+export async function receiptMpesaBalance(
+  user: AdminUserAccount,
+  txn: AdminLedgerTxn
+): Promise<number> {
+  if (typeof txn.mpesa_balance_kes === 'number') return txn.mpesa_balance_kes;
+  const credited = await creditMpesaWallet(user.id, txn.amountKes);
+  const balance = credited ?? mpesaBalanceOf(user);
+  await setTxnMpesaBalance(txn.id, balance);
+  return balance;
 }
 
 /** Persist the receipt's balance snapshot on the ledger txn (idempotent replays). */

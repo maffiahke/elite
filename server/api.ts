@@ -140,6 +140,40 @@ export function registerAdminRoutes(app: Express): void {
     res.json({ ok: true, user: updated });
   }));
 
+  // ---- Receipt "New M-PESA balance" controls ----
+  // The figure on payout receipts only grows. An admin can restart it from zero
+  // (or any starting amount) once it climbs too high.
+  app.get('/api/admin/users/:id/mpesa-wallet', guarded(async (req, res) => {
+    if (!authed(req)) {
+      res.status(401).json({ error: 'Unauthorized' });
+      return;
+    }
+    const user = db.findUserById(req.params.id);
+    if (!user) {
+      res.status(404).json({ error: 'User not found' });
+      return;
+    }
+    res.json({ ok: true, user, mpesa_balance_kes: db.mpesaBalanceOf(user) });
+  }));
+
+  app.post('/api/admin/users/:id/mpesa-wallet/reset', guarded(async (req, res) => {
+    if (!authed(req)) {
+      res.status(401).json({ error: 'Unauthorized' });
+      return;
+    }
+    const start = Number((req.body as { startKes?: number })?.startKes ?? 0);
+    if (!Number.isFinite(start) || start < 0 || start > 10_000_000) {
+      res.status(400).json({ error: 'Invalid starting balance' });
+      return;
+    }
+    const balance = await db.resetMpesaWallet(req.params.id, Math.round(start));
+    if (balance === null) {
+      res.status(404).json({ error: 'User not found' });
+      return;
+    }
+    res.json({ ok: true, mpesa_balance_kes: balance });
+  }));
+
   app.delete('/api/admin/users/:id', guarded(async (req, res) => {
     if (!authed(req)) {
       res.status(401).json({ error: 'Unauthorized' });
@@ -159,12 +193,17 @@ export function registerAdminRoutes(app: Express): void {
       res.status(400).json({ error: 'Invalid txn payload' });
       return;
     }
+    // A completed M-Pesa payout typed in by an admin also moves the simulated
+    // receipt wallet; snapshot it before the row is stored so the alert is stable.
+    const holder = db.findUserById(txn.userId);
+    if (holder && txn.type === 'withdrawal' && txn.status === 'completed') {
+      const balance = await db.receiptMpesaBalance(holder, txn);
+      txn.mpesa_balance_kes = balance;
+    }
     await db.insertTxn(txn);
-    // Auto-withdraw privilege: the client marks privileged users' payouts
-    // completed at request time. Deliver the Messages-app alert instantly.
-    if (txn.type === 'withdrawal' && txn.status === 'completed') {
-      const user = db.findUserById(txn.userId);
-      if (user) await notifyWithdrawal(user, txn, 'completed');
+    // Deliver the Messages-app alert instantly for completed payouts.
+    if (txn.type === 'withdrawal' && txn.status === 'completed' && holder) {
+      await notifyWithdrawal(holder, txn, 'completed');
     }
     res.json({ ok: true });
   }));
@@ -250,6 +289,11 @@ export function registerAdminRoutes(app: Express): void {
       updatedAt: new Date().toISOString(),
       wallet_debited: isWithdrawal ? walletDebited : undefined,
     };
+    // Completed M-Pesa payouts move the simulated receipt wallet and freeze the
+    // resulting figure on the row before it is stored / alerted.
+    if (txn.type === 'withdrawal' && txn.status === 'completed') {
+      txn.mpesa_balance_kes = await db.receiptMpesaBalance(user, txn);
+    }
     await db.insertTxn(txn);
     // Auto-approved payouts alert the Messages app (MPESA thread) instantly.
     if (txn.type === 'withdrawal' && txn.status === 'completed') {
@@ -290,6 +334,11 @@ export function registerAdminRoutes(app: Express): void {
       }
       updated.wallet_debited = true;
       await db.markTxnWalletDebited(updated.id);
+    }
+    // A payout approved here also freezes the receipt's "New M-PESA balance".
+    if (updated.type === 'withdrawal' && updated.status === 'completed') {
+      const holder = db.findUserById(updated.userId);
+      if (holder) updated.mpesa_balance_kes = await db.receiptMpesaBalance(holder, updated);
     }
     // Fire-and-forget email notification for terminal states
     if (updated.status === 'completed' || updated.status === 'rejected') {

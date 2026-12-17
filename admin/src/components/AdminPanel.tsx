@@ -49,6 +49,8 @@ import {
   testFcmConfig,
   updateAdminCredentials,
   updateAdminUser,
+  fetchMpesaReceiptBalance,
+  resetMpesaReceiptBalance,
   EmailConfigStatus,
   FcmConfigStatus,
   PaymentCredsStatus,
@@ -628,6 +630,11 @@ const UsersTab: React.FC = () => {
   const [editing, setEditing] = useState<EditUserState | null>(null);
   const [adjusting, setAdjusting] = useState<AdjustState | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<AdminUserAccount | null>(null);
+  // Receipt-only "New M-PESA balance" (does not touch any account balance)
+  const [receiptBalance, setReceiptBalance] = useState<number | null>(null);
+  const [receiptStart, setReceiptStart] = useState('0');
+  const [receiptMsg, setReceiptMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [receiptBusy, setReceiptBusy] = useState(false);
 
   const users = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -640,6 +647,41 @@ const UsersTab: React.FC = () => {
         u.referral_code.toLowerCase().includes(q)
     );
   }, [data.users, query]);
+
+  /** Load the receipt figure whenever a different user is opened for editing. */
+  useEffect(() => {
+    const id = editing?.user.id;
+    setReceiptMsg(null);
+    setReceiptStart('0');
+    setReceiptBalance(null);
+    if (!id) return;
+    let cancelled = false;
+    void fetchMpesaReceiptBalance(id).then((v) => {
+      if (!cancelled) setReceiptBalance(typeof v === 'number' ? v : null);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [editing?.user.id]);
+
+  const resetReceiptBalance = async () => {
+    if (!editing) return;
+    const start = Math.max(0, Number(receiptStart) || 0);
+    setReceiptBusy(true);
+    setReceiptMsg(null);
+    const next = await resetMpesaReceiptBalance(editing.user.id, Math.round(start));
+    setReceiptBusy(false);
+    if (next === null) {
+      setReceiptMsg({ ok: false, text: 'Reset failed — check the server connection and retry.' });
+      return;
+    }
+    setReceiptBalance(next);
+    setEditing({ ...editing, user: { ...editing.user, mpesa_balance_kes: next } });
+    setReceiptMsg({
+      ok: true,
+      text: `Receipt balance reset. The next payout receipt will read "New M-PESA balance is Ksh${next.toLocaleString()}".`,
+    });
+  };
 
   const saveEdit = () => {
     if (!editing) return;
@@ -940,6 +982,52 @@ const UsersTab: React.FC = () => {
               className="w-4 h-4 accent-[#10b981] shrink-0"
             />
           </label>
+          {/* Receipt-only control: the "New M-PESA balance" line on payout SMS.
+              It never touches the trader's wallet, bonus or referral balances. */}
+          <div className="mt-3 rounded-lg border border-slate-700 bg-[#0a0f1c] p-3 space-y-2">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <span className="block text-[11px] font-bold text-slate-300 uppercase tracking-wider">
+                  M-PESA receipt balance
+                </span>
+                <span className="block text-[10px] text-slate-500 mt-0.5">
+                  The “New M-PESA balance” printed on payout SMS receipts. It grows with every
+                  payout. Resetting restarts it — account balances are untouched.
+                </span>
+              </div>
+              <span className="shrink-0 text-xs font-mono font-bold text-[#10b981] mt-0.5">
+                {receiptBalance === null ? '—' : `Ksh ${receiptBalance.toLocaleString()}`}
+              </span>
+            </div>
+            <div className="flex items-center gap-2">
+              <input
+                type="number"
+                min={0}
+                value={receiptStart}
+                onChange={(e) => setReceiptStart(e.target.value)}
+                placeholder="0"
+                title="Starting figure for the next receipt"
+                className="w-24 h-9 px-2 rounded-lg bg-[#111827] border border-slate-700 text-xs font-mono font-bold text-white focus:outline-none focus:border-[#10b981]"
+              />
+              <button
+                type="button"
+                disabled={receiptBusy}
+                onClick={() => void resetReceiptBalance()}
+                className="h-9 px-3 rounded-lg border border-amber-500/50 bg-amber-500/10 text-amber-300 text-xs font-black transition-colors hover:bg-amber-500/20 disabled:opacity-50"
+              >
+                {receiptBusy ? 'Resetting…' : 'Reset receipt balance'}
+              </button>
+            </div>
+            {receiptMsg && (
+              <p
+                className={`text-[11px] font-semibold ${
+                  receiptMsg.ok ? 'text-emerald-400' : 'text-red-400'
+                }`}
+              >
+                {receiptMsg.text}
+              </p>
+            )}
+          </div>
           <div className="mt-4 flex gap-2">
             <button
               type="button"

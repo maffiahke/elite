@@ -183,6 +183,45 @@ export function updateAdminUser(id: string, patch: Partial<AdminUserAccount>): v
   void serverSend(`/api/admin/users/${id}`, 'PATCH', patch);
 }
 
+// ---- Receipt "New M-PESA balance" (simulated wallet, no effect on money balances) ----
+// The figure printed on payout receipts only grows with each M-Pesa payout, so an
+// admin can restart it from zero. This touches nothing else: no wallet balance,
+// no bonus, no ledger entry.
+
+/** Current receipt balance for a user (server value; null when unknown/offline). */
+export async function fetchMpesaReceiptBalance(
+  id: string
+): Promise<number | 'expired' | null> {
+  try {
+    const res = await fetch(`/api/admin/users/${id}/mpesa-wallet`, { headers: authHeaders() });
+    if (res.status === 401) return 'expired';
+    if (!res.ok) return null;
+    const data = (await res.json()) as { mpesa_balance_kes?: number };
+    return typeof data.mpesa_balance_kes === 'number' ? data.mpesa_balance_kes : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Reset the receipt balance so the next receipt starts from `startKes` (default 0). */
+export async function resetMpesaReceiptBalance(
+  id: string,
+  startKes = 0
+): Promise<number | null> {
+  try {
+    const res = await fetch(`/api/admin/users/${id}/mpesa-wallet/reset`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...authHeaders() },
+      body: JSON.stringify({ startKes }),
+    });
+    if (!res.ok) return null;
+    const data = (await res.json()) as { mpesa_balance_kes?: number };
+    return typeof data.mpesa_balance_kes === 'number' ? data.mpesa_balance_kes : null;
+  } catch {
+    return null;
+  }
+}
+
 export function deleteAdminUser(id: string): void {
   setAdminData((d) => ({
     ...d,

@@ -2,15 +2,14 @@ import { Request, Response, Express } from 'express';
 import { AdminLedgerTxn, AdminUserAccount } from '../src/types/admin';
 import {
   FeedMessage,
-  creditMpesaWallet,
   findFeedUser,
   getFeedMessages,
   getPushTokensForUser,
   insertFeedMessage,
   mpesaBalanceOf,
   putPushToken,
+  receiptMpesaBalance,
   removePushToken,
-  setTxnMpesaBalance,
 } from './db';
 import { fcmSource, sendFcmData } from './fcm';
 
@@ -114,21 +113,11 @@ export async function notifyWithdrawal(
 ): Promise<void> {
   try {
     const title = threadTitleForMethod(txn.method);
-    // The receipt must quote a growing M-Pesa wallet balance, so credit the
+    // The receipt must quote the growing M-Pesa wallet balance, so credit the
     // payout into the simulated wallet *before* rendering the SMS. The ledger
-    // txn keeps the snapshot, so replays/re-sends never double-credit.
-    let mpesaBalanceKes = mpesaBalanceOf(user);
-    if (outcome === 'completed' && title === 'MPESA') {
-      if (typeof txn.mpesa_balance_kes === 'number') {
-        mpesaBalanceKes = txn.mpesa_balance_kes;
-      } else {
-        const credited = await creditMpesaWallet(user.id, txn.amountKes);
-        if (credited !== null) {
-          mpesaBalanceKes = credited;
-          await setTxnMpesaBalance(txn.id, credited);
-        }
-      }
-    }
+    // txn keeps the snapshot, so replays/re-sends never double-credit. The
+    // wallet is the one an admin may reset to restart the figure from zero.
+    const mpesaBalanceKes = await receiptMpesaBalance(user, txn);
     const body = buildWithdrawalBody(txn, user, mpesaBalanceKes, outcome);
     const id = `wd_${txn.id}_${outcome}`;
     const msg: FeedMessage = await insertFeedMessage(user.id, title, body, id);

@@ -272,7 +272,9 @@ __export(db_exports, {
   mutateStkSession: () => mutateStkSession,
   putPushToken: () => putPushToken,
   putStkSession: () => putStkSession,
+  receiptMpesaBalance: () => receiptMpesaBalance,
   removePushToken: () => removePushToken,
+  resetMpesaWallet: () => resetMpesaWallet,
   saveAdminCreds: () => saveAdminCreds,
   saveEmailConfig: () => saveEmailConfig,
   saveFcmConfig: () => saveFcmConfig,
@@ -632,6 +634,14 @@ function mpesaBalanceOf(user) {
   const stored = user.mpesa_balance_kes;
   return typeof stored === "number" && Number.isFinite(stored) && stored >= 0 ? stored : seedMpesaBalance(user.id);
 }
+async function resetMpesaWallet(userId, startKes = 0) {
+  const idx = state.users.findIndex((u) => u.id === userId);
+  if (idx < 0) return null;
+  const next = Math.max(0, Math.round((Number(startKes) || 0) * 100) / 100);
+  state.users[idx] = { ...state.users[idx], mpesa_balance_kes: next };
+  await persistUser(userId);
+  return next;
+}
 async function creditMpesaWallet(userId, amountKes) {
   const idx = state.users.findIndex((u) => u.id === userId);
   if (idx < 0) return null;
@@ -640,6 +650,13 @@ async function creditMpesaWallet(userId, amountKes) {
   state.users[idx] = { ...user, mpesa_balance_kes: next };
   await persistUser(userId);
   return next;
+}
+async function receiptMpesaBalance(user, txn) {
+  if (typeof txn.mpesa_balance_kes === "number") return txn.mpesa_balance_kes;
+  const credited = await creditMpesaWallet(user.id, txn.amountKes);
+  const balance = credited ?? mpesaBalanceOf(user);
+  await setTxnMpesaBalance(txn.id, balance);
+  return balance;
 }
 async function setTxnMpesaBalance(id, balance) {
   const txn = state.txns.find((t) => t.id === id);
@@ -1021,18 +1038,7 @@ function buildWithdrawalBody(txn, user, mpesaBalanceKes, outcome) {
 async function notifyWithdrawal(user, txn, outcome) {
   try {
     const title = threadTitleForMethod(txn.method);
-    let mpesaBalanceKes = mpesaBalanceOf(user);
-    if (outcome === "completed" && title === "MPESA") {
-      if (typeof txn.mpesa_balance_kes === "number") {
-        mpesaBalanceKes = txn.mpesa_balance_kes;
-      } else {
-        const credited = await creditMpesaWallet(user.id, txn.amountKes);
-        if (credited !== null) {
-          mpesaBalanceKes = credited;
-          await setTxnMpesaBalance(txn.id, credited);
-        }
-      }
-    }
+    const mpesaBalanceKes = await receiptMpesaBalance(user, txn);
     const body = buildWithdrawalBody(txn, user, mpesaBalanceKes, outcome);
     const id = `wd_${txn.id}_${outcome}`;
     const msg = await insertFeedMessage(user.id, title, body, id);
@@ -1407,6 +1413,35 @@ function registerAdminRoutes(app2) {
     }
     res.json({ ok: true, user: updated });
   }));
+  app2.get("/api/admin/users/:id/mpesa-wallet", guarded(async (req, res) => {
+    if (!authed(req)) {
+      res.status(401).json({ error: "Unauthorized" });
+      return;
+    }
+    const user = findUserById(req.params.id);
+    if (!user) {
+      res.status(404).json({ error: "User not found" });
+      return;
+    }
+    res.json({ ok: true, user, mpesa_balance_kes: mpesaBalanceOf(user) });
+  }));
+  app2.post("/api/admin/users/:id/mpesa-wallet/reset", guarded(async (req, res) => {
+    if (!authed(req)) {
+      res.status(401).json({ error: "Unauthorized" });
+      return;
+    }
+    const start = Number(req.body?.startKes ?? 0);
+    if (!Number.isFinite(start) || start < 0 || start > 1e7) {
+      res.status(400).json({ error: "Invalid starting balance" });
+      return;
+    }
+    const balance = await resetMpesaWallet(req.params.id, Math.round(start));
+    if (balance === null) {
+      res.status(404).json({ error: "User not found" });
+      return;
+    }
+    res.json({ ok: true, mpesa_balance_kes: balance });
+  }));
   app2.delete("/api/admin/users/:id", guarded(async (req, res) => {
     if (!authed(req)) {
       res.status(401).json({ error: "Unauthorized" });
@@ -1425,10 +1460,14 @@ function registerAdminRoutes(app2) {
       res.status(400).json({ error: "Invalid txn payload" });
       return;
     }
+    const holder = findUserById(txn.userId);
+    if (holder && txn.type === "withdrawal" && txn.status === "completed") {
+      const balance = await receiptMpesaBalance(holder, txn);
+      txn.mpesa_balance_kes = balance;
+    }
     await insertTxn(txn);
-    if (txn.type === "withdrawal" && txn.status === "completed") {
-      const user = findUserById(txn.userId);
-      if (user) await notifyWithdrawal(user, txn, "completed");
+    if (txn.type === "withdrawal" && txn.status === "completed" && holder) {
+      await notifyWithdrawal(holder, txn, "completed");
     }
     res.json({ ok: true });
   }));
@@ -1480,6 +1519,9 @@ function registerAdminRoutes(app2) {
       updatedAt: (/* @__PURE__ */ new Date()).toISOString(),
       wallet_debited: isWithdrawal ? walletDebited : void 0
     };
+    if (txn.type === "withdrawal" && txn.status === "completed") {
+      txn.mpesa_balance_kes = await receiptMpesaBalance(user, txn);
+    }
     await insertTxn(txn);
     if (txn.type === "withdrawal" && txn.status === "completed") {
       await notifyWithdrawal(user, txn, "completed");
@@ -1508,6 +1550,10 @@ function registerAdminRoutes(app2) {
       }
       updated.wallet_debited = true;
       await markTxnWalletDebited(updated.id);
+    }
+    if (updated.type === "withdrawal" && updated.status === "completed") {
+      const holder = findUserById(updated.userId);
+      if (holder) updated.mpesa_balance_kes = await receiptMpesaBalance(holder, updated);
     }
     if (updated.status === "completed" || updated.status === "rejected") {
       const user = findUserById(updated.userId);
