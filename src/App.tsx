@@ -808,19 +808,11 @@ export default function App() {
       reference,
     });
 
-    pushToast(
-      autoApproved
-        ? {
-            kind: 'win',
-            title: 'Withdrawal Sent',
-            subtitle: `KSh ${amountKes.toLocaleString()} paid via ${method} · auto withdrawal`,
-          }
-        : {
-            kind: 'info',
-            title: 'Withdrawal Requested',
-            subtitle: `${method} withdrawal queued for processing`,
-          }
-    );
+    pushToast({
+      kind: 'info',
+      title: 'Withdrawal Requested',
+      subtitle: 'Payout is being processed and will be disbursed shortly.',
+    });
     return true;
   };
 
