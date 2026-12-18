@@ -52,6 +52,36 @@ function db(): SqlClient {
   return sql;
 }
 
+// ---- Per-user app state (trades, tickets, copy subscriptions, prefs) ----
+// Replaces the old localStorage cache: the server is the only durable store.
+export interface UserAppState {
+  trades?: unknown[];
+  txns?: unknown[];
+  tickets?: unknown[];
+  joinedTours?: string[];
+  copyTraders?: unknown[];
+  prefs?: Record<string, unknown>;
+  scannerSeen?: Record<string, boolean>;
+}
+
+export async function getUserAppState(id: string): Promise<UserAppState | null> {
+  const rows = (await db()`SELECT v FROM zfx_appstate WHERE id = ${id}`) as Array<{
+    v: UserAppState;
+  }>;
+  return rows[0]?.v ?? null;
+}
+
+export async function saveUserAppState(id: string, state: UserAppState): Promise<void> {
+  await db()`
+    INSERT INTO zfx_appstate (id, v, updated_at) VALUES (${id}, ${JSON.stringify(state)}::jsonb, now())
+    ON CONFLICT (id) DO UPDATE SET v = ${JSON.stringify(state)}::jsonb, updated_at = now()
+  `;
+}
+
+export async function deleteUserAppState(id: string): Promise<void> {
+  await db()`DELETE FROM zfx_appstate WHERE id = ${id}`;
+}
+
 async function persistUser(id: string): Promise<void> {
   const user = state.users.find((u) => u.id === id);
   if (!user) {
@@ -98,6 +128,7 @@ export async function initDb(): Promise<void> {
     await db()`CREATE TABLE IF NOT EXISTS zfx_users (id TEXT PRIMARY KEY, v JSONB NOT NULL, created_at timestamptz DEFAULT now())`;
     await db()`CREATE TABLE IF NOT EXISTS zfx_txns (id TEXT PRIMARY KEY, v JSONB NOT NULL, created_at timestamptz DEFAULT now())`;
     await db()`CREATE TABLE IF NOT EXISTS zfx_meta (k TEXT PRIMARY KEY, v JSONB NOT NULL)`;
+    await db()`CREATE TABLE IF NOT EXISTS zfx_appstate (id TEXT PRIMARY KEY, v JSONB NOT NULL, updated_at timestamptz DEFAULT now())`;
 
     const userRows = (await db()`SELECT id, v FROM zfx_users ORDER BY created_at ASC`) as Array<{
       id: string;
@@ -178,6 +209,7 @@ export async function deleteUser(id: string): Promise<void> {
   const removedTxns = state.txns.filter((t) => t.userId === id);
   state.txns = state.txns.filter((t) => t.userId !== id);
   await db()`DELETE FROM zfx_users WHERE id = ${id}`;
+  await deleteUserAppState(id);
   for (const t of removedTxns) {
     await db()`DELETE FROM zfx_txns WHERE id = ${t.id}`;
   }

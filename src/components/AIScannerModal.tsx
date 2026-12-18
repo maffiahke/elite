@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Activity, ArrowRight, Bot, RefreshCw, Sparkles, TrendingDown, TrendingUp, X } from 'lucide-react';
 import { Candle, CurrencyCode, TradeDirection } from '../types/market';
+import { loadScannerSeen, saveScannerSeen } from '../utils/storage';
 import {
   ScannerAnalysis,
   ScannerFactor,
@@ -27,21 +28,16 @@ const SCAN_DELAY_MS = 900;
 const sideColor = (direction: 'BUY' | 'SELL' | 'NEUTRAL') =>
   direction === 'BUY' ? '#22c55e' : direction === 'SELL' ? '#ef4444' : '#9ca3af';
 
-const SEEN_KEY = 'mp254_ai_seen_signals';
-
+// Seen-signal markers live in the app's server-backed memory store
+// (src/utils/storage.ts) — no localStorage.
 function loadSeenSignals(): Record<string, number> {
-  try {
-    const raw = localStorage.getItem(SEEN_KEY);
-    return raw ? (JSON.parse(raw) as Record<string, number>) : {};
-  } catch {
-    return {};
-  }
+  const map = loadScannerSeen();
+  // Values are timestamps (numbers) stored in a boolean-tolerant blob
+  return map as unknown as Record<string, number>;
 }
 
 function saveSeenSignals(map: Record<string, number>): void {
-  try {
-    localStorage.setItem(SEEN_KEY, JSON.stringify(map));
-  } catch {}
+  saveScannerSeen(map as unknown as Record<string, boolean>);
 }
 
 const FactorList: React.FC<{ factors: ScannerFactor[] }> = ({ factors }) => (

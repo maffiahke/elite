@@ -247,6 +247,7 @@ var db_exports = {};
 __export(db_exports, {
   creditMpesaWallet: () => creditMpesaWallet,
   deleteUser: () => deleteUser,
+  deleteUserAppState: () => deleteUserAppState,
   findFeedUser: () => findFeedUser,
   findUserById: () => findUserById,
   findUserByPhone: () => findUserByPhone,
@@ -260,6 +261,7 @@ __export(db_exports, {
   getPaymentCredsStatus: () => getPaymentCredsStatus,
   getPushTokensForUser: () => getPushTokensForUser,
   getStkSession: () => getStkSession,
+  getUserAppState: () => getUserAppState,
   initDb: () => initDb,
   initFeedStore: () => initFeedStore,
   initStkSessions: () => initStkSessions,
@@ -280,6 +282,7 @@ __export(db_exports, {
   saveFcmConfig: () => saveFcmConfig,
   savePaymentCreds: () => savePaymentCreds,
   saveSettings: () => saveSettings,
+  saveUserAppState: () => saveUserAppState,
   setTxnMpesaBalance: () => setTxnMpesaBalance,
   updateTxnStatus: () => updateTxnStatus,
   updateUser: () => updateUser,
@@ -298,6 +301,19 @@ function logPersistError(what, err) {
 function db() {
   if (!sql) throw new Error("[db] Neon not initialized \u2014 initDb() did not complete");
   return sql;
+}
+async function getUserAppState(id) {
+  const rows = await db()`SELECT v FROM zfx_appstate WHERE id = ${id}`;
+  return rows[0]?.v ?? null;
+}
+async function saveUserAppState(id, state2) {
+  await db()`
+    INSERT INTO zfx_appstate (id, v, updated_at) VALUES (${id}, ${JSON.stringify(state2)}::jsonb, now())
+    ON CONFLICT (id) DO UPDATE SET v = ${JSON.stringify(state2)}::jsonb, updated_at = now()
+  `;
+}
+async function deleteUserAppState(id) {
+  await db()`DELETE FROM zfx_appstate WHERE id = ${id}`;
 }
 async function persistUser(id) {
   const user = state.users.find((u) => u.id === id);
@@ -340,6 +356,7 @@ async function initDb() {
     await db()`CREATE TABLE IF NOT EXISTS zfx_users (id TEXT PRIMARY KEY, v JSONB NOT NULL, created_at timestamptz DEFAULT now())`;
     await db()`CREATE TABLE IF NOT EXISTS zfx_txns (id TEXT PRIMARY KEY, v JSONB NOT NULL, created_at timestamptz DEFAULT now())`;
     await db()`CREATE TABLE IF NOT EXISTS zfx_meta (k TEXT PRIMARY KEY, v JSONB NOT NULL)`;
+    await db()`CREATE TABLE IF NOT EXISTS zfx_appstate (id TEXT PRIMARY KEY, v JSONB NOT NULL, updated_at timestamptz DEFAULT now())`;
     const userRows = await db()`SELECT id, v FROM zfx_users ORDER BY created_at ASC`;
     const txnRows = await db()`SELECT id, v FROM zfx_txns ORDER BY created_at ASC`;
     const metaRows = await db()`SELECT k, v FROM zfx_meta`;
@@ -403,6 +420,7 @@ async function deleteUser(id) {
   const removedTxns = state.txns.filter((t) => t.userId === id);
   state.txns = state.txns.filter((t) => t.userId !== id);
   await db()`DELETE FROM zfx_users WHERE id = ${id}`;
+  await deleteUserAppState(id);
   for (const t of removedTxns) {
     await db()`DELETE FROM zfx_txns WHERE id = ${t.id}`;
   }
@@ -1337,28 +1355,83 @@ import crypto2 from "crypto";
 function sign(payload) {
   return crypto2.createHmac("sha256", TOKEN_SECRET).update(payload).digest("hex");
 }
-function issueToken() {
-  const payload = `${Date.now() + TOKEN_TTL_MS}.${crypto2.randomBytes(12).toString("hex")}`;
+function issueToken(ttlMs = TOKEN_TTL_MS) {
+  const payload = `${Date.now() + ttlMs}.${crypto2.randomBytes(12).toString("hex")}`;
   return `${payload}.${sign(payload)}`;
+}
+function issueSessionToken(userId, ttlMs) {
+  const payload = `${Date.now() + ttlMs}.${userId}`;
+  return `${payload}.${sign(payload)}`;
+}
+function sessionUserId(token) {
+  if (!token) return null;
+  const parts = token.split(".");
+  if (parts.length !== 3) return null;
+  const [expStr, userId, sig] = parts;
+  let sigBuf;
+  try {
+    sigBuf = Buffer.from(sig, "hex");
+  } catch {
+    return null;
+  }
+  const expected = Buffer.from(sign(`${expStr}.${userId}`), "hex");
+  if (sigBuf.length !== expected.length || !crypto2.timingSafeEqual(sigBuf, expected)) {
+    return null;
+  }
+  const exp = Number(expStr);
+  if (!Number.isFinite(exp) || exp <= Date.now()) return null;
+  return userId;
+}
+function readCookie(req, name) {
+  const header = req.headers.cookie;
+  if (!header) return null;
+  for (const part of header.split(";")) {
+    const eq = part.indexOf("=");
+    if (eq < 0) continue;
+    if (part.slice(0, eq).trim() === name) {
+      try {
+        return decodeURIComponent(part.slice(eq + 1).trim());
+      } catch {
+        return part.slice(eq + 1).trim();
+      }
+    }
+  }
+  return null;
+}
+function setSessionCookie(res, name, token, ttlMs, req) {
+  const secure = req ? req.protocol === "https" || req.get("x-forwarded-proto") === "https" : true;
+  res.setHeader(
+    "Set-Cookie",
+    `${name}=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${Math.floor(ttlMs / 1e3)}${secure ? "; Secure" : ""}`
+  );
+}
+function clearSessionCookie(res, name, req) {
+  const secure = req ? req.protocol === "https" || req.get("x-forwarded-proto") === "https" : true;
+  res.setHeader(
+    "Set-Cookie",
+    `${name}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${secure ? "; Secure" : ""}`
+  );
+}
+function traderSessionUserId(req) {
+  return sessionUserId(readCookie(req, TRADER_COOKIE));
 }
 function authed(req) {
   const header = req.headers.authorization || "";
   const token = header.startsWith("Bearer ") ? header.slice(7) : "";
   const parts = token.split(".");
-  if (parts.length !== 3) return false;
-  const [expStr, nonce, sig] = parts;
-  let sigBuf;
-  try {
-    sigBuf = Buffer.from(sig, "hex");
-  } catch {
-    return false;
+  if (parts.length === 3) {
+    const [expStr, nonce, sig] = parts;
+    try {
+      const sigBuf = Buffer.from(sig, "hex");
+      const expected = Buffer.from(sign(`${expStr}.${nonce}`), "hex");
+      const exp = Number(expStr);
+      if (sigBuf.length === expected.length && crypto2.timingSafeEqual(sigBuf, expected) && Number.isFinite(exp) && exp > Date.now()) {
+        return true;
+      }
+    } catch {
+    }
   }
-  const expected = Buffer.from(sign(`${expStr}.${nonce}`), "hex");
-  if (sigBuf.length !== expected.length || !crypto2.timingSafeEqual(sigBuf, expected)) {
-    return false;
-  }
-  const exp = Number(expStr);
-  return Number.isFinite(exp) && exp > Date.now();
+  return Boolean(sessionUserId(readCookie(req, ADMIN_COOKIE)));
 }
 function publicUser(u) {
   const { status, note, password, ...rest } = u;
@@ -1404,7 +1477,9 @@ function registerAdminRoutes(app2) {
       res.status(401).json({ ok: false, error: "Invalid admin credentials." });
       return;
     }
-    res.json({ ok: true, token: issueToken(), username: creds.username });
+    const token = issueToken();
+    setSessionCookie(res, ADMIN_COOKIE, token, TOKEN_TTL_MS, req);
+    res.json({ ok: true, token, username: creds.username });
   });
   app2.get("/api/admin/state", (req, res) => {
     if (!authed(req)) {
@@ -1764,6 +1839,7 @@ function registerAdminRoutes(app2) {
           return;
         }
       }
+      setSessionCookie(res, TRADER_COOKIE, issueSessionToken(existing.id, TRADER_TTL_MS), TRADER_TTL_MS, req);
       res.json({ ok: true, user: publicUser(existing) });
       return;
     }
@@ -1775,8 +1851,60 @@ function registerAdminRoutes(app2) {
       cleanCandidate.password = hashPassword(cleanCandidate.password);
     }
     const created = await upsertUser(cleanCandidate, "active");
+    setSessionCookie(res, TRADER_COOKIE, issueSessionToken(created.id, TRADER_TTL_MS), TRADER_TTL_MS, req);
     res.json({ ok: true, user: publicUser(created) });
   }));
+  app2.get("/api/auth/session", async (req, res) => {
+    const userId = traderSessionUserId(req);
+    const user = userId ? findUserById(userId) : null;
+    if (!user || user.status !== "active") {
+      if (user && user.status !== "active") clearSessionCookie(res, TRADER_COOKIE, req);
+      res.json({ ok: true, user: null });
+      return;
+    }
+    res.json({ ok: true, user: publicUser(user) });
+  });
+  app2.post("/api/auth/logout", (req, res) => {
+    clearSessionCookie(res, TRADER_COOKIE, req);
+    res.json({ ok: true });
+  });
+  app2.get("/api/appstate", async (req, res) => {
+    const userId = traderSessionUserId(req);
+    if (!userId || !findUserById(userId)) {
+      res.status(401).json({ error: "Not signed in" });
+      return;
+    }
+    try {
+      const state2 = await getUserAppState(userId);
+      res.json({ ok: true, state: state2 || {} });
+    } catch (err) {
+      console.error("[api] appstate read failed:", err instanceof Error ? err.message : err);
+      res.status(500).json({ error: "Failed to load app state." });
+    }
+  });
+  app2.put("/api/appstate", async (req, res) => {
+    const userId = traderSessionUserId(req);
+    if (!userId || !findUserById(userId)) {
+      res.status(401).json({ error: "Not signed in" });
+      return;
+    }
+    const body = req.body;
+    if (!body || typeof body !== "object" || Array.isArray(body)) {
+      res.status(400).json({ error: "Invalid state payload." });
+      return;
+    }
+    if (JSON.stringify(body).length > 512 * 1024) {
+      res.status(413).json({ error: "App state too large." });
+      return;
+    }
+    try {
+      await saveUserAppState(userId, body);
+      res.json({ ok: true });
+    } catch (err) {
+      console.error("[api] appstate save failed:", err instanceof Error ? err.message : err);
+      res.status(500).json({ error: "Failed to save app state." });
+    }
+  });
   app2.get("/api/auth/user/:id", (req, res) => {
     const user = findUserById(req.params.id);
     if (!user) {
@@ -1870,7 +1998,7 @@ function registerAdminRoutes(app2) {
     res.json({ ok: true, queued: true });
   });
 }
-var TOKEN_TTL_MS, TOKEN_SECRET;
+var TOKEN_TTL_MS, TOKEN_SECRET, TRADER_COOKIE, ADMIN_COOKIE, TRADER_TTL_MS;
 var init_api = __esm({
   "server/api.ts"() {
     init_db();
@@ -1879,6 +2007,9 @@ var init_api = __esm({
     init_email();
     TOKEN_TTL_MS = 12 * 60 * 60 * 1e3;
     TOKEN_SECRET = process.env.ADMIN_SESSION_SECRET?.trim() || `elitefx:${process.env.DATABASE_URL?.trim() || "local-dev"}`;
+    TRADER_COOKIE = "elitefx_session";
+    ADMIN_COOKIE = "elitefx_admin";
+    TRADER_TTL_MS = 30 * 24 * 60 * 60 * 1e3;
   }
 });
 

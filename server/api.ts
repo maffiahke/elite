@@ -22,29 +22,105 @@ function sign(payload: string): string {
   return crypto.createHmac('sha256', TOKEN_SECRET).update(payload).digest('hex');
 }
 
-function issueToken(): string {
-  const payload = `${Date.now() + TOKEN_TTL_MS}.${crypto.randomBytes(12).toString('hex')}`;
+function issueToken(ttlMs = TOKEN_TTL_MS): string {
+  const payload = `${Date.now() + ttlMs}.${crypto.randomBytes(12).toString('hex')}`;
   return `${payload}.${sign(payload)}`;
 }
 
-function authed(req: Request): boolean {
-  const header = req.headers.authorization || '';
-  const token = header.startsWith('Bearer ') ? header.slice(7) : '';
+// ---- Browser cookie sessions (replace localStorage login persistence) ----
+// Opaque signed tokens, HttpOnly so JS (and any XSS) cannot read them.
+const TRADER_COOKIE = 'elitefx_session';
+const ADMIN_COOKIE = 'elitefx_admin';
+const TRADER_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
+
+/** Session token: `${exp}.${userId}` + HMAC — resolves straight to a user id. */
+function issueSessionToken(userId: string, ttlMs: number): string {
+  const payload = `${Date.now() + ttlMs}.${userId}`;
+  return `${payload}.${sign(payload)}`;
+}
+
+function sessionUserId(token: string | null): string | null {
+  if (!token) return null;
   const parts = token.split('.');
-  if (parts.length !== 3) return false;
-  const [expStr, nonce, sig] = parts;
+  if (parts.length !== 3) return null;
+  const [expStr, userId, sig] = parts;
   let sigBuf: Buffer;
   try {
     sigBuf = Buffer.from(sig, 'hex');
   } catch {
-    return false;
+    return null;
   }
-  const expected = Buffer.from(sign(`${expStr}.${nonce}`), 'hex');
+  const expected = Buffer.from(sign(`${expStr}.${userId}`), 'hex');
   if (sigBuf.length !== expected.length || !crypto.timingSafeEqual(sigBuf, expected)) {
-    return false;
+    return null;
   }
   const exp = Number(expStr);
-  return Number.isFinite(exp) && exp > Date.now();
+  if (!Number.isFinite(exp) || exp <= Date.now()) return null;
+  return userId;
+}
+
+function readCookie(req: Request, name: string): string | null {
+  const header = req.headers.cookie;
+  if (!header) return null;
+  for (const part of header.split(';')) {
+    const eq = part.indexOf('=');
+    if (eq < 0) continue;
+    if (part.slice(0, eq).trim() === name) {
+      try {
+        return decodeURIComponent(part.slice(eq + 1).trim());
+      } catch {
+        return part.slice(eq + 1).trim();
+      }
+    }
+  }
+  return null;
+}
+
+function setSessionCookie(res: Response, name: string, token: string, ttlMs: number, req?: Request): void {
+  const secure = req ? req.protocol === 'https' || req.get('x-forwarded-proto') === 'https' : true;
+  res.setHeader(
+    'Set-Cookie',
+    `${name}=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${Math.floor(ttlMs / 1000)}${secure ? '; Secure' : ''}`
+  );
+}
+
+function clearSessionCookie(res: Response, name: string, req?: Request): void {
+  const secure = req ? req.protocol === 'https' || req.get('x-forwarded-proto') === 'https' : true;
+  res.setHeader(
+    'Set-Cookie',
+    `${name}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${secure ? '; Secure' : ''}`
+  );
+}
+
+function traderSessionUserId(req: Request): string | null {
+  return sessionUserId(readCookie(req, TRADER_COOKIE));
+}
+
+function authed(req: Request): boolean {
+  // 1) Bearer token (the console keeps this for its in-memory session)
+  const header = req.headers.authorization || '';
+  const token = header.startsWith('Bearer ') ? header.slice(7) : '';
+  const parts = token.split('.');
+  if (parts.length === 3) {
+    const [expStr, nonce, sig] = parts;
+    try {
+      const sigBuf = Buffer.from(sig, 'hex');
+      const expected = Buffer.from(sign(`${expStr}.${nonce}`), 'hex');
+      const exp = Number(expStr);
+      if (
+        sigBuf.length === expected.length &&
+        crypto.timingSafeEqual(sigBuf, expected) &&
+        Number.isFinite(exp) &&
+        exp > Date.now()
+      ) {
+        return true;
+      }
+    } catch {
+      // fall through to cookie
+    }
+  }
+  // 2) HttpOnly cookie session — survives refresh without any client storage
+  return Boolean(sessionUserId(readCookie(req, ADMIN_COOKIE)));
 }
 
 function publicUser(u: AdminUserAccount): UserAccount & { status?: string } {
@@ -102,6 +178,7 @@ function guarded(fn: (req: Request, res: Response) => Promise<void>) {
 export function registerAdminRoutes(app: Express): void {
   // ---- Admin auth ----
   app.post('/api/admin/login', (req: Request, res: Response) => {
+    // (cookie issued below on success)
     const { username, password } = (req.body || {}) as { username?: string; password?: string };
     const creds = db.getAdminState().admin;
     if (
@@ -113,7 +190,9 @@ export function registerAdminRoutes(app: Express): void {
       res.status(401).json({ ok: false, error: 'Invalid admin credentials.' });
       return;
     }
-    res.json({ ok: true, token: issueToken(), username: creds.username });
+    const token = issueToken();
+    setSessionCookie(res, ADMIN_COOKIE, token, TOKEN_TTL_MS, req);
+    res.json({ ok: true, token, username: creds.username });
   });
 
   // ---- Admin data plane (token protected) ----
@@ -586,6 +665,7 @@ export function registerAdminRoutes(app: Express): void {
           return;
         }
       }
+      setSessionCookie(res, TRADER_COOKIE, issueSessionToken(existing.id, TRADER_TTL_MS), TRADER_TTL_MS, req);
       res.json({ ok: true, user: publicUser(existing) });
       return;
     }
@@ -600,8 +680,68 @@ export function registerAdminRoutes(app: Express): void {
       cleanCandidate.password = hashPassword(cleanCandidate.password);
     }
     const created = await db.upsertUser(cleanCandidate, 'active');
+    setSessionCookie(res, TRADER_COOKIE, issueSessionToken(created.id, TRADER_TTL_MS), TRADER_TTL_MS, req);
     res.json({ ok: true, user: publicUser(created) });
   }));
+
+  // Restore the signed-in trader from the session cookie (no localStorage).
+  app.get('/api/auth/session', async (req, res) => {
+    const userId = traderSessionUserId(req);
+    const user = userId ? db.findUserById(userId) : null;
+    if (!user || user.status !== 'active') {
+      if (user && user.status !== 'active') clearSessionCookie(res, TRADER_COOKIE, req);
+      res.json({ ok: true, user: null });
+      return;
+    }
+    res.json({ ok: true, user: publicUser(user) });
+  });
+
+  app.post('/api/auth/logout', (req, res) => {
+    clearSessionCookie(res, TRADER_COOKIE, req);
+    res.json({ ok: true });
+  });
+
+  // ---- Per-user app state (the localStorage replacement) ----
+  // One JSON blob per signed-in user: trades, txns, tickets, copy traders,
+  // tournament joins, display prefs. Requires the session cookie.
+  app.get('/api/appstate', async (req, res) => {
+    const userId = traderSessionUserId(req);
+    if (!userId || !db.findUserById(userId)) {
+      res.status(401).json({ error: 'Not signed in' });
+      return;
+    }
+    try {
+      const state = await db.getUserAppState(userId);
+      res.json({ ok: true, state: state || {} });
+    } catch (err) {
+      console.error('[api] appstate read failed:', err instanceof Error ? err.message : err);
+      res.status(500).json({ error: 'Failed to load app state.' });
+    }
+  });
+
+  app.put('/api/appstate', async (req, res) => {
+    const userId = traderSessionUserId(req);
+    if (!userId || !db.findUserById(userId)) {
+      res.status(401).json({ error: 'Not signed in' });
+      return;
+    }
+    const body = req.body as unknown;
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      res.status(400).json({ error: 'Invalid state payload.' });
+      return;
+    }
+    if (JSON.stringify(body).length > 512 * 1024) {
+      res.status(413).json({ error: 'App state too large.' });
+      return;
+    }
+    try {
+      await db.saveUserAppState(userId, body as Record<string, unknown>);
+      res.json({ ok: true });
+    } catch (err) {
+      console.error('[api] appstate save failed:', err instanceof Error ? err.message : err);
+      res.status(500).json({ error: 'Failed to save app state.' });
+    }
+  });
 
   app.get('/api/auth/user/:id', (req, res) => {
     const user = db.findUserById(req.params.id);

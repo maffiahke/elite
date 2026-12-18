@@ -39,6 +39,9 @@ import {
 import { currencyForAccount } from './utils/currency';
 import { generateHistoricalCandles, playTradeSound, stepLiveCandle } from './utils/marketSim';
 import {
+  clearAppState,
+  disableAppStateSync,
+  enableAppStateSync,
   loadCopyTraders,
   loadCurrency,
   loadDemoBalance,
@@ -49,6 +52,7 @@ import {
   loadTrades,
   loadTransactions,
   loadUser,
+  pullAppState,
   saveCopyTraders,
   saveCurrency,
   saveDemoBalance,
@@ -213,6 +217,44 @@ export default function App() {
     const pinned = currencyForAccount(signedIn);
     setCurrency(pinned);
     saveCurrency(pinned);
+  }, []);
+
+  // Session bootstrap — no localStorage: the signed-in account is restored
+  // from the server-issued HttpOnly cookie, then their saved app state
+  // (trades, txns, tickets, prefs) is pulled from the database.
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      try {
+        const res = await fetch('/api/auth/session');
+        if (!res.ok) return;
+        const data = (await res.json()) as { ok?: boolean; user?: UserAccount | null };
+        if (cancelled || !data?.user) return;
+        const sessionUser = data.user;
+        saveUser(sessionUser);
+        enableAppStateSync(sessionUser.id);
+        await pullAppState();
+        if (cancelled) return;
+        setUser(sessionUser);
+        setTrades(loadTrades());
+        setTransactions(loadTransactions());
+        setTickets(loadTickets());
+        setJoinedTours(loadJoinedTours());
+        setCopyTraders(loadCopyTraders());
+        setDemoBalanceUsd(loadDemoBalance(settings.demo_starting_balance));
+        setIsDark(loadTheme() === 'dark');
+        setAccountMode(loadMode());
+        const pinned = currencyForAccount(sessionUser);
+        setCurrency(pinned);
+        saveCurrency(pinned);
+      } catch {
+        // Offline or no session — stay in demo mode
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // Live-sync admin store changes (settings edits, user balance updates, bans) into the app
@@ -872,6 +914,9 @@ export default function App() {
   const handleLogout = () => {
     setUser(null);
     saveUser(null);
+    disableAppStateSync();
+    clearAppState();
+    void fetch('/api/auth/logout', { method: 'POST' });
     setAccountMode('demo');
     saveMode('demo');
     navigate('/');
@@ -1435,6 +1480,19 @@ export default function App() {
           const finalUser = res.user;
           setUser(finalUser);
           saveUser(finalUser);
+          // Persist to the server-backed app state (cookie session, no localStorage)
+          enableAppStateSync(finalUser.id);
+          const restored = await pullAppState();
+          if (restored) {
+            setTrades(loadTrades());
+            setTransactions(loadTransactions());
+            setTickets(loadTickets());
+            setJoinedTours(loadJoinedTours());
+            setCopyTraders(loadCopyTraders());
+            setDemoBalanceUsd(loadDemoBalance(settings.demo_starting_balance));
+            setIsDark(loadTheme() === 'dark');
+            setAccountMode(loadMode());
+          }
           // Registered country pins the currency: Kenya → KES, international → USD
           const assignedCurrency = currencyForAccount(finalUser);
           setCurrency(assignedCurrency);

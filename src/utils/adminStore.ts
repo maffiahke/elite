@@ -6,12 +6,11 @@ import { buildAdminData, normalizeAdminData, normalizeSettings } from '../data/a
  * Admin data store.
  *
  * Source of truth is the server (Neon Postgres via /api/admin/*). The client keeps a
- * synchronous local mirror in localStorage so the UI renders instantly and keeps working
- * when the server/database is unreachable. Mutations apply locally first, then sync to
- * the server; a periodic poll pulls fresh server state into all open consoles.
+ * memory-only cache (no localStorage) so the UI renders instantly; mutations apply
+ * locally first, then sync to the server, and a periodic poll pulls fresh server
+ * state into all open consoles. A page refresh rehydrates from the server.
  */
 
-const DB_KEY = 'mp254_admin_db';
 const SESSION_KEY = 'mp254_admin_session';
 const TOKEN_KEY = 'mp254_admin_token';
 
@@ -33,14 +32,6 @@ function readToken(): string | null {
   return token;
 }
 
-function persistLocal(): void {
-  try {
-    if (cache) localStorage.setItem(DB_KEY, JSON.stringify(cache));
-  } catch {
-    // storage unavailable
-  }
-}
-
 function notify(): void {
   if (!cache) return;
   listeners.forEach((l) => l(cache as AdminData));
@@ -48,18 +39,9 @@ function notify(): void {
 
 export function getAdminData(): AdminData {
   if (cache) return cache;
-  try {
-    const raw = localStorage.getItem(DB_KEY);
-    if (raw) {
-      cache = normalizeAdminData(JSON.parse(raw));
-    }
-  } catch {
-    // fall through to seed
-  }
-  if (!cache) {
-    cache = buildAdminData();
-    persistLocal();
-  }
+  // No localStorage — the cache is memory-only; the server (via bootstrap)
+  // is the source of truth and rehydrates on load.
+  cache = buildAdminData();
   void bootstrap();
   startPolling();
   return cache;
@@ -98,7 +80,6 @@ export async function refreshPublicSettings(): Promise<boolean> {
     const nextSettings = JSON.stringify(normalizeSettings(settings));
     if (nextSettings === JSON.stringify(prev.settings)) return true;
     cache = { ...prev, settings: JSON.parse(nextSettings) };
-    persistLocal();
     notify();
     return true;
   } catch {
@@ -126,7 +107,6 @@ export async function bootstrap(force = false): Promise<void> {
       JSON.stringify(cache.txns) !== JSON.stringify(next.txns) ||
       JSON.stringify(cache.settings) !== JSON.stringify(next.settings);
     cache = next;
-    persistLocal();
     if (changed || wasOnline !== true) notify();
   } catch {
     serverOnline = false;
@@ -145,7 +125,6 @@ export function setAdminData(updater: (prev: AdminData) => AdminData): AdminData
   const prev = getAdminData();
   const settingsBefore = JSON.stringify(prev.settings);
   cache = updater(prev);
-  persistLocal();
   notify();
   if (JSON.stringify(cache.settings) !== settingsBefore) {
     void serverSend('/api/admin/settings', 'PUT', { settings: cache.settings });
